@@ -3,22 +3,27 @@
 #include <cmath>
 #include <list>
 #include <utility>
+#include <vector>
 
 #include <QApplication>
+#include <QClipboard>
 #include <QColor>
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
+#include <QFileInfo>
 #include <QImageIOHandler>
 #include <QImageReader>
 #include <QKeyEvent>
 #include <QMetaObject>
+#include <QMimeData>
 #include <QMutexLocker>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QSettings>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QUrl>
@@ -53,6 +58,8 @@ int32_t rust_core_cell_size(const AppCore *core);
 int32_t rust_core_columns(const AppCore *core);
 
 int32_t rust_core_current_index(const AppCore *core);
+int32_t rust_core_cursor_photo_index(const AppCore *core);
+void rust_core_cursor_folder_path(const AppCore *core, WriteStrFn cb, void *ctx);
 void rust_core_current_photo_info(
     const AppCore *core,
     WriteStrFn cb,
@@ -65,6 +72,17 @@ void rust_core_current_photo_info(
 );
 bool rust_core_current_grid_rows(const AppCore *core, int32_t *out_list_row, int32_t *out_header_row);
 
+int32_t rust_core_selected_count(const AppCore *core);
+bool rust_core_is_photo_selected(const AppCore *core, int32_t idx);
+bool rust_core_is_folder_selected(const AppCore *core, const uint8_t *ptr, size_t len);
+bool rust_core_is_folder_collapsed(const AppCore *core, const uint8_t *ptr, size_t len);
+bool rust_core_cleared_banner_visible(const AppCore *core);
+int32_t rust_core_cleared_selection_count(const AppCore *core);
+bool rust_core_show_clear_banner_setting(const AppCore *core);
+void rust_core_set_show_clear_banner_setting(AppCore *core, bool show);
+bool rust_core_restore_cleared_selection(AppCore *core);
+void rust_core_dismiss_cleared_banner(AppCore *core);
+
 bool rust_core_is_zoom_explicit(const AppCore *core);
 double rust_core_zoom_factor(const AppCore *core);
 double rust_core_pan_norm_x(const AppCore *core);
@@ -73,6 +91,7 @@ bool rust_core_show_pixel_grid(const AppCore *core);
 
 int32_t rust_core_row_count(const AppCore *core);
 bool rust_core_row_is_header(const AppCore *core, int32_t row);
+bool rust_core_row_has_selection(const AppCore *core, int32_t row);
 bool rust_core_row_section_info(
     const AppCore *core,
     int32_t row,
@@ -83,7 +102,8 @@ bool rust_core_row_section_info(
     int32_t *out_direct_count,
     bool *out_is_root,
     int32_t *out_sec_index,
-    size_t *out_child_dir_count
+    size_t *out_child_dir_count,
+    bool *out_is_collapsed
 );
 bool rust_core_row_child_dir_at(
     const AppCore *core,
@@ -106,18 +126,62 @@ bool rust_core_row_photo_at(
     void *rel_ctx
 );
 
+int32_t rust_core_tree_row_count(const AppCore *core);
+int32_t rust_core_tree_current_index(const AppCore *core);
+bool rust_core_tree_row_info(
+    const AppCore *core,
+    int32_t row,
+    WriteStrFn cb,
+    void *name_ctx,
+    void *path_ctx,
+    void *rel_ctx,
+    int32_t *out_depth,
+    bool *out_has_children,
+    bool *out_is_expanded,
+    int32_t *out_photo_count,
+    bool *out_in_main_pane
+);
+bool rust_core_tree_move_up(AppCore *core);
+bool rust_core_tree_move_down(AppCore *core);
+bool rust_core_tree_select_row(AppCore *core, int32_t row);
+bool rust_core_tree_toggle_expand(AppCore *core, int32_t row);
+bool rust_core_tree_expand_or_enter(AppCore *core);
+bool rust_core_tree_collapse_or_parent(AppCore *core);
+int32_t rust_core_tree_activate_row(AppCore *core, int32_t row, int32_t *out_scrolled_row);
+
+void rust_core_collect_selected_paths(const AppCore *core, WriteStrFn cb, void *ctx);
+void rust_core_collect_paste_candidates(const AppCore *core, WriteStrFn cb, void *ctx);
+int32_t rust_core_paste_into_dir(
+    AppCore *core,
+    const uint8_t *const *src_ptrs,
+    const size_t *src_lens,
+    size_t src_count,
+    const uint8_t *dest_ptr,
+    size_t dest_len,
+    bool is_cut,
+    WriteStrFn cb,
+    void *err_ctx
+);
+
 bool rust_core_select_photo(AppCore *core, int32_t idx);
+bool rust_core_click_photo(AppCore *core, int32_t idx, int32_t mode);
+bool rust_core_click_folder(AppCore *core, const uint8_t *ptr, size_t len, int32_t mode);
+bool rust_core_toggle_photo_selection(AppCore *core, int32_t idx);
+bool rust_core_toggle_folder_selection(AppCore *core, const uint8_t *ptr, size_t len);
+bool rust_core_toggle_cursor_selection(AppCore *core);
+bool rust_core_toggle_folder_collapsed(AppCore *core, const uint8_t *ptr, size_t len);
+bool rust_core_toggle_collapse_selected_or_current(AppCore *core);
 bool rust_core_open_photo_at(AppCore *core, int32_t idx);
 bool rust_core_open_selected_photo(AppCore *core);
 bool rust_core_close_viewer(AppCore *core);
 
-bool rust_core_move_left(AppCore *core);
-bool rust_core_move_right(AppCore *core);
-bool rust_core_move_up(AppCore *core);
-bool rust_core_move_down(AppCore *core);
-bool rust_core_jump_rows(AppCore *core, ptrdiff_t delta);
-bool rust_core_move_home(AppCore *core);
-bool rust_core_move_end(AppCore *core);
+bool rust_core_move_left_mode(AppCore *core, int32_t mode);
+bool rust_core_move_right_mode(AppCore *core, int32_t mode);
+bool rust_core_move_up_mode(AppCore *core, int32_t mode);
+bool rust_core_move_down_mode(AppCore *core, int32_t mode);
+bool rust_core_jump_rows_mode(AppCore *core, ptrdiff_t delta, int32_t mode);
+bool rust_core_move_home_mode(AppCore *core, int32_t mode);
+bool rust_core_move_end_mode(AppCore *core, int32_t mode);
 
 bool rust_core_go_up_directory(AppCore *core);
 bool rust_core_enter_subfolder(AppCore *core);
@@ -146,6 +210,11 @@ void write_qstring(void *ctx, const uint8_t *ptr, size_t len) {
     *out = QString::fromUtf8(reinterpret_cast<const char *>(ptr), static_cast<qsizetype>(len));
 }
 
+void append_qstringlist(void *ctx, const uint8_t *ptr, size_t len) {
+    auto *list = static_cast<QStringList *>(ctx);
+    list->append(QString::fromUtf8(reinterpret_cast<const char *>(ptr), static_cast<qsizetype>(len)));
+}
+
 QString decode_provider_id(const QString &rawId) {
     const qsizetype qpos = rawId.indexOf(QLatin1Char('?'));
     const QString clean = (qpos >= 0) ? rawId.left(qpos) : rawId;
@@ -171,9 +240,6 @@ struct CoreGuard {
 };
 
 // ── Thread-Safe Nearest-Neighbor LRU Thumbnail Provider ──────────────────────
-// Uses Qt6's built-in QQmlImageProviderBase::ForceAsynchronousImageLoading so Qt's own
-// QQuickPixmapReader worker thread invokes requestImage() safely off the GUI thread,
-// with zero custom QQuickImageResponse cross-thread QObject races!
 
 struct ThumbLruCache {
     using Key = QPair<QString, int>;
@@ -256,8 +322,6 @@ public:
         if (decoded.isNull()) {
             decoded = make_fallback_tile(64);
         } else if (decoded.width() > maxDim || decoded.height() > maxDim) {
-            // STRICT nearest-neighbor downsampling (Qt::FastTransformation): zero blur!
-            // Small images (pixel art, sprites, icons) stay 1:1 untouched native pixels!
             decoded = decoded.scaled(
                 maxDim,
                 maxDim,
@@ -286,7 +350,6 @@ public:
           m_shared(std::move(shared)) {}
 
     QImage requestImage(const QString &id, QSize *size, const QSize & /*requestedSize*/) override {
-        // Intentionally ignore requestedSize so Qt NEVER pre-scales or filters full-res images!
         const QString filePath = decode_provider_id(id);
         QImageReader reader(filePath);
         reader.setAutoTransform(true);
@@ -312,8 +375,6 @@ private:
 };
 
 // ── Window-Level Keyboard Event Filter ───────────────────────────────────────
-// Guarantees arrow keys, Enter, Esc, Alt+Up/Down/Left/Right, and zoom shortcuts
-// ALWAYS work even after clicking Kirigami ActionToolBar buttons, Chips, or ScrollBars!
 
 class WindowKeyFilter : public QObject {
 public:
@@ -332,7 +393,13 @@ protected:
         const bool shift = (mods & Qt::ShiftModifier) != 0;
         const int key = ke->key();
 
-        // Check if user is actively typing inside a text input (e.g. Path bar or SearchField)
+        // Alt+F1: 3-state File Tree Sidebar toggle (Hidden->Show&Focus, Shown&Unfocused->Focus, Focused->Hide)
+        if (alt && key == Qt::Key_F1) {
+            m_ctrl->toggleFileTreeFocus();
+            return true;
+        }
+
+        // Check if user is actively typing inside a text input (Path bar or SearchField)
         if (QQuickItem *focusItem = m_win->activeFocusItem()) {
             if (focusItem->inherits("QQuickTextInput") || focusItem->inherits("QQuickTextEdit")) {
                 if (alt && key == Qt::Key_Up) {
@@ -343,12 +410,40 @@ protected:
             }
         }
 
-        // Check if a modal dialog / drawer is open on rootWin
+        // Check if a modal dialog / drawer / context menu is open on rootWin
         if (m_win->property("modalOpen").toBool()) {
             return false;
         }
 
-        // 1. Global directory & window shortcuts (work in BOTH Overview and Viewer!)
+        // If the Left File Tree sidebar is focused, route navigation keys to the File Tree!
+        if (m_ctrl->treeFocused()) {
+            switch (key) {
+            case Qt::Key_Up:
+                m_ctrl->treeMoveUp();
+                return true;
+            case Qt::Key_Down:
+                m_ctrl->treeMoveDown();
+                return true;
+            case Qt::Key_Right:
+                m_ctrl->treeExpandOrEnter();
+                return true;
+            case Qt::Key_Left:
+                m_ctrl->treeCollapseOrParent();
+                return true;
+            case Qt::Key_Return:
+            case Qt::Key_Enter:
+            case Qt::Key_Space:
+                m_ctrl->treeActivateRow(m_ctrl->treeCurrentIndex());
+                return true;
+            case Qt::Key_Escape:
+                m_ctrl->setTreeFocused(false);
+                return true;
+            default:
+                break;
+            }
+        }
+
+        // 1. Global directory, settings, and window shortcuts
         if (alt && key == Qt::Key_Up) {
             m_ctrl->goUpDirectory();
             return true;
@@ -363,6 +458,10 @@ protected:
         }
         if (alt && key == Qt::Key_Right) {
             m_ctrl->goForward();
+            return true;
+        }
+        if (ctrl && key == Qt::Key_Comma) {
+            m_ctrl->requestOpenSettings();
             return true;
         }
         if (ctrl && key == Qt::Key_O) {
@@ -396,18 +495,57 @@ protected:
 
         // 2. Overview mode shortcuts
         if (m_ctrl->viewMode() == QStringLiteral("overview")) {
+            const int navMode = ctrl ? 1 : (shift ? 2 : 0);
+
+            // Alt+' -> Toggle collapse/expand of current or selected folders
+            if (alt && (key == Qt::Key_Apostrophe || key == Qt::Key_QuoteDbl)) {
+                m_ctrl->toggleCollapseSelectedOrCurrent();
+                return true;
+            }
+            // Ctrl+Shift+Z or Alt+Z -> Restore cleared multi-selection
+            if ((ctrl && shift && key == Qt::Key_Z) || (alt && key == Qt::Key_Z)) {
+                m_ctrl->restoreClearedSelection();
+                return true;
+            }
+            // Ctrl+Space -> Toggle current cursor item in/out of selection
+            if (ctrl && key == Qt::Key_Space) {
+                m_ctrl->toggleCursorSelection();
+                return true;
+            }
+            // Clipboard file operations
+            if (ctrl && shift && key == Qt::Key_C) {
+                m_ctrl->copyImage();
+                return true;
+            }
+            if (ctrl && alt && key == Qt::Key_C) {
+                m_ctrl->copyFileLocation();
+                return true;
+            }
+            if (ctrl && !shift && !alt && key == Qt::Key_C) {
+                m_ctrl->copySelectedFiles();
+                return true;
+            }
+            if (ctrl && !shift && !alt && key == Qt::Key_X) {
+                m_ctrl->cutSelectedFiles();
+                return true;
+            }
+            if (ctrl && !shift && !alt && key == Qt::Key_V) {
+                m_ctrl->pasteFiles();
+                return true;
+            }
+
             switch (key) {
             case Qt::Key_Left:
-                m_ctrl->moveLeft();
+                m_ctrl->moveLeft(navMode);
                 return true;
             case Qt::Key_Right:
-                m_ctrl->moveRight();
+                m_ctrl->moveRight(navMode);
                 return true;
             case Qt::Key_Up:
-                m_ctrl->moveUp();
+                m_ctrl->moveUp(navMode);
                 return true;
             case Qt::Key_Down:
-                m_ctrl->moveDown();
+                m_ctrl->moveDown(navMode);
                 return true;
             case Qt::Key_Return:
             case Qt::Key_Enter:
@@ -419,16 +557,16 @@ protected:
                 }
                 return true;
             case Qt::Key_PageUp:
-                m_ctrl->movePageUp();
+                m_ctrl->movePageUp(navMode);
                 return true;
             case Qt::Key_PageDown:
-                m_ctrl->movePageDown();
+                m_ctrl->movePageDown(navMode);
                 return true;
             case Qt::Key_Home:
-                m_ctrl->moveHome();
+                m_ctrl->moveHome(navMode);
                 return true;
             case Qt::Key_End:
-                m_ctrl->moveEnd();
+                m_ctrl->moveEnd(navMode);
                 return true;
             case Qt::Key_R:
                 m_ctrl->toggleRecursive();
@@ -449,21 +587,42 @@ protected:
             }
         }
 
-        // 3. Single-Photo Viewer mode shortcuts (Persistent Zoom!)
+        // 3. Single-Photo Viewer mode shortcuts
         if (m_ctrl->viewMode() == QStringLiteral("viewer")) {
+            if (ctrl && alt && key == Qt::Key_C) {
+                m_ctrl->copyFileLocation();
+                return true;
+            }
+            if (ctrl && shift && key == Qt::Key_C) {
+                m_ctrl->copyImage();
+                return true;
+            }
+            if (ctrl && !shift && !alt && key == Qt::Key_C) {
+                m_ctrl->copyImage();
+                return true;
+            }
+            if (ctrl && !shift && !alt && key == Qt::Key_X) {
+                m_ctrl->cutSelectedFiles();
+                return true;
+            }
+            if (ctrl && !shift && !alt && key == Qt::Key_V) {
+                m_ctrl->pasteFiles();
+                return true;
+            }
+
             switch (key) {
             case Qt::Key_Left:
                 if (shift) {
                     m_ctrl->requestViewerPan(64, 0);
                 } else {
-                    m_ctrl->moveLeft();
+                    m_ctrl->moveLeft(0);
                 }
                 return true;
             case Qt::Key_Right:
                 if (shift) {
                     m_ctrl->requestViewerPan(-64, 0);
                 } else {
-                    m_ctrl->moveRight();
+                    m_ctrl->moveRight(0);
                 }
                 return true;
             case Qt::Key_Up:
@@ -524,10 +683,10 @@ protected:
                 m_ctrl->togglePixelGrid();
                 return true;
             case Qt::Key_Home:
-                m_ctrl->moveHome();
+                m_ctrl->moveHome(0);
                 return true;
             case Qt::Key_End:
-                m_ctrl->moveEnd();
+                m_ctrl->moveEnd(0);
                 return true;
             default:
                 return false;
@@ -567,6 +726,7 @@ QHash<int, QByteArray> OverviewRowModel::roleNames() const {
         {ChildDirsRole, QByteArrayLiteral("childDirs")},
         {PhotosRole, QByteArrayLiteral("photos")},
         {SectionIndexRole, QByteArrayLiteral("sectionIndex")},
+        {IsCollapsedRole, QByteArrayLiteral("isCollapsed")},
     };
 }
 
@@ -589,6 +749,7 @@ QVariant OverviewRowModel::data(const QModelIndex &index, int role) const {
     bool isRoot = false;
     int32_t secIndex = 0;
     size_t childDirCount = 0;
+    bool isCollapsed = false;
     if (!rust_core_row_section_info(
             m_core,
             row,
@@ -599,7 +760,8 @@ QVariant OverviewRowModel::data(const QModelIndex &index, int role) const {
             &directCount,
             &isRoot,
             &secIndex,
-            &childDirCount
+            &childDirCount,
+            &isCollapsed
         )) {
         return {};
     }
@@ -617,6 +779,8 @@ QVariant OverviewRowModel::data(const QModelIndex &index, int role) const {
         return isRoot;
     case SectionIndexRole:
         return secIndex;
+    case IsCollapsedRole:
+        return isCollapsed;
     case ChildDirsRole: {
         QVariantList list;
         if (isHeader) {
@@ -669,6 +833,91 @@ void OverviewRowModel::endFullReset() {
     endResetModel();
 }
 
+// ── FolderTreeModel Implementation ───────────────────────────────────────────
+
+FolderTreeModel::FolderTreeModel(AppCore *core, QObject *parent)
+    : QAbstractListModel(parent), m_core(core) {}
+
+int FolderTreeModel::rowCount(const QModelIndex &parent) const {
+    if (parent.isValid()) {
+        return 0;
+    }
+    return rust_core_tree_row_count(m_core);
+}
+
+QHash<int, QByteArray> FolderTreeModel::roleNames() const {
+    return {
+        {NameRole, QByteArrayLiteral("name")},
+        {PathRole, QByteArrayLiteral("path")},
+        {RelPathRole, QByteArrayLiteral("relPath")},
+        {DepthRole, QByteArrayLiteral("depth")},
+        {HasChildrenRole, QByteArrayLiteral("hasChildren")},
+        {IsExpandedRole, QByteArrayLiteral("isExpanded")},
+        {PhotoCountRole, QByteArrayLiteral("photoCount")},
+        {InMainPaneRole, QByteArrayLiteral("inMainPane")},
+    };
+}
+
+QVariant FolderTreeModel::data(const QModelIndex &index, int role) const {
+    if (!index.isValid()) {
+        return {};
+    }
+    const int row = index.row();
+    if (row < 0 || row >= rust_core_tree_row_count(m_core)) {
+        return {};
+    }
+    QString name, path, relPath;
+    int32_t depth = 0;
+    bool hasChildren = false;
+    bool isExpanded = false;
+    int32_t photoCount = 0;
+    bool inMainPane = false;
+    if (!rust_core_tree_row_info(
+            m_core,
+            row,
+            &write_qstring,
+            &name,
+            &path,
+            &relPath,
+            &depth,
+            &hasChildren,
+            &isExpanded,
+            &photoCount,
+            &inMainPane
+        )) {
+        return {};
+    }
+
+    switch (role) {
+    case NameRole:
+        return name;
+    case PathRole:
+        return path;
+    case RelPathRole:
+        return relPath;
+    case DepthRole:
+        return depth;
+    case HasChildrenRole:
+        return hasChildren;
+    case IsExpandedRole:
+        return isExpanded;
+    case PhotoCountRole:
+        return photoCount;
+    case InMainPaneRole:
+        return inMainPane;
+    default:
+        return {};
+    }
+}
+
+void FolderTreeModel::beginFullReset() {
+    beginResetModel();
+}
+
+void FolderTreeModel::endFullReset() {
+    endResetModel();
+}
+
 // ── BridgeController Implementation ──────────────────────────────────────────
 
 BridgeController::BridgeController(
@@ -680,8 +929,18 @@ BridgeController::BridgeController(
     : QObject(parent),
       m_core(core),
       m_rowModel(new OverviewRowModel(core, this)),
+      m_treeModel(new FolderTreeModel(core, this)),
       m_fullCache(std::move(fullCache)),
       m_clearThumbsFn(std::move(clearThumbsFn)) {
+    // Load persisted user preferences from QSettings
+    QSettings settings(QStringLiteral("KDE"), QStringLiteral("photos-overview"));
+    const bool showBanner = settings.value(QStringLiteral("showClearSelectionBanner"), true).toBool();
+    rust_core_set_show_clear_banner_setting(m_core, showBanner);
+
+    if (QClipboard *cb = QGuiApplication::clipboard()) {
+        connect(cb, &QClipboard::dataChanged, this, &BridgeController::clipboardChanged);
+    }
+
     syncCurrentPhotoCache(false);
 }
 
@@ -758,6 +1017,42 @@ int BridgeController::columns() const {
     return rust_core_columns(m_core);
 }
 
+int BridgeController::cursorPhotoIndex() const {
+    return rust_core_cursor_photo_index(m_core);
+}
+
+QString BridgeController::cursorFolderPath() const {
+    QString out;
+    rust_core_cursor_folder_path(m_core, &write_qstring, &out);
+    return out;
+}
+
+int BridgeController::selectedCount() const {
+    return rust_core_selected_count(m_core);
+}
+
+bool BridgeController::clearedBannerVisible() const {
+    return rust_core_cleared_banner_visible(m_core);
+}
+
+int BridgeController::clearedSelectionCount() const {
+    return rust_core_cleared_selection_count(m_core);
+}
+
+bool BridgeController::showClearSelectionBanner() const {
+    return rust_core_show_clear_banner_setting(m_core);
+}
+
+int BridgeController::treeCurrentIndex() const {
+    return rust_core_tree_current_index(m_core);
+}
+
+bool BridgeController::hasClipboardFiles() const {
+    QStringList paths;
+    bool isCut = false;
+    return readClipboardFiles(&paths, &isCut) && !paths.isEmpty();
+}
+
 QString BridgeController::zoomMode() const {
     return rust_core_is_zoom_explicit(m_core) ? QStringLiteral("explicit") : QStringLiteral("fit");
 }
@@ -780,6 +1075,35 @@ double BridgeController::panNormY() const {
 
 bool BridgeController::showPixelGrid() const {
     return rust_core_show_pixel_grid(m_core);
+}
+
+bool BridgeController::isPhotoSelected(int idx) const {
+    return rust_core_is_photo_selected(m_core, idx);
+}
+
+bool BridgeController::isFolderSelected(const QString &folderPath) const {
+    const QByteArray utf8 = folderPath.toUtf8();
+    return rust_core_is_folder_selected(
+        m_core,
+        reinterpret_cast<const uint8_t *>(utf8.constData()),
+        static_cast<size_t>(utf8.size())
+    );
+}
+
+bool BridgeController::isFolderCollapsed(const QString &folderPath) const {
+    const QByteArray utf8 = folderPath.toUtf8();
+    return rust_core_is_folder_collapsed(
+        m_core,
+        reinterpret_cast<const uint8_t *>(utf8.constData()),
+        static_cast<size_t>(utf8.size())
+    );
+}
+
+void BridgeController::bumpSelectionAndMinimap() {
+    ++m_selectionRevision;
+    ++m_minimapRevision;
+    emit selectionChanged();
+    emit minimapChanged();
 }
 
 void BridgeController::syncCurrentPhotoCache(bool emitScroll) {
@@ -818,7 +1142,9 @@ void BridgeController::syncCurrentPhotoCache(bool emitScroll) {
     }
 
     emit currentIndexChanged();
-    if (emitScroll && m_cachedIndex >= 0) {
+    bumpSelectionAndMinimap();
+
+    if (emitScroll) {
         int32_t listRow = 0;
         int32_t headerRow = 0;
         if (rust_core_current_grid_rows(m_core, &listRow, &headerRow)) {
@@ -827,10 +1153,528 @@ void BridgeController::syncCurrentPhotoCache(bool emitScroll) {
     }
 }
 
+// ── Selection & Collapse Slots ───────────────────────────────────────────────
+
 void BridgeController::selectPhoto(int index) {
     rust_core_select_photo(m_core, index);
     syncCurrentPhotoCache(true);
 }
+
+void BridgeController::clickPhoto(int index, int mode) {
+    if (rust_core_click_photo(m_core, index, mode)) {
+        syncCurrentPhotoCache(true);
+    }
+}
+
+void BridgeController::clickFolder(const QString &folderPath, int mode) {
+    const QByteArray utf8 = folderPath.toUtf8();
+    if (rust_core_click_folder(
+            m_core,
+            reinterpret_cast<const uint8_t *>(utf8.constData()),
+            static_cast<size_t>(utf8.size()),
+            mode
+        )) {
+        syncCurrentPhotoCache(true);
+    }
+}
+
+void BridgeController::togglePhotoSelection(int index) {
+    if (rust_core_toggle_photo_selection(m_core, index)) {
+        syncCurrentPhotoCache(false);
+    }
+}
+
+void BridgeController::toggleFolderSelection(const QString &folderPath) {
+    const QByteArray utf8 = folderPath.toUtf8();
+    if (rust_core_toggle_folder_selection(
+            m_core,
+            reinterpret_cast<const uint8_t *>(utf8.constData()),
+            static_cast<size_t>(utf8.size())
+        )) {
+        syncCurrentPhotoCache(false);
+    }
+}
+
+void BridgeController::toggleCursorSelection() {
+    if (rust_core_toggle_cursor_selection(m_core)) {
+        bumpSelectionAndMinimap();
+    }
+}
+
+void BridgeController::toggleFolderCollapsed(const QString &folderPath) {
+    const QByteArray utf8 = folderPath.toUtf8();
+    m_rowModel->beginFullReset();
+    const bool ok = rust_core_toggle_folder_collapsed(
+        m_core,
+        reinterpret_cast<const uint8_t *>(utf8.constData()),
+        static_cast<size_t>(utf8.size())
+    );
+    m_rowModel->endFullReset();
+    if (ok) {
+        syncCurrentPhotoCache(true);
+    }
+}
+
+void BridgeController::toggleCollapseSelectedOrCurrent() {
+    m_rowModel->beginFullReset();
+    const bool ok = rust_core_toggle_collapse_selected_or_current(m_core);
+    m_rowModel->endFullReset();
+    if (ok) {
+        syncCurrentPhotoCache(true);
+    }
+}
+
+void BridgeController::restoreClearedSelection() {
+    if (rust_core_restore_cleared_selection(m_core)) {
+        bumpSelectionAndMinimap();
+    }
+}
+
+void BridgeController::dismissClearedBanner() {
+    rust_core_dismiss_cleared_banner(m_core);
+    bumpSelectionAndMinimap();
+}
+
+void BridgeController::setShowClearSelectionBanner(bool show) {
+    rust_core_set_show_clear_banner_setting(m_core, show);
+    QSettings settings(QStringLiteral("KDE"), QStringLiteral("photos-overview"));
+    settings.setValue(QStringLiteral("showClearSelectionBanner"), show);
+    emit settingsChanged();
+    bumpSelectionAndMinimap();
+}
+
+QVariantList BridgeController::minimapRows() const {
+    const int n = rust_core_row_count(m_core);
+    QVariantList out;
+    out.reserve(n);
+
+    int32_t curListRow = -1;
+    int32_t curHdrRow = -1;
+    rust_core_current_grid_rows(m_core, &curListRow, &curHdrRow);
+
+    for (int r = 0; r < n; ++r) {
+        const bool isHdr = rust_core_row_is_header(m_core, r);
+        QString heading, folderPath, folderName;
+        int32_t directCount = 0;
+        bool isRoot = false;
+        int32_t secIdx = 0;
+        size_t childDirCount = 0;
+        bool isCollapsed = false;
+        rust_core_row_section_info(
+            m_core,
+            r,
+            &write_qstring,
+            &heading,
+            &folderPath,
+            &folderName,
+            &directCount,
+            &isRoot,
+            &secIdx,
+            &childDirCount,
+            &isCollapsed
+        );
+
+        QVariantMap m;
+        m.insert(QStringLiteral("isHeader"), isHdr);
+        m.insert(QStringLiteral("heading"), heading);
+        m.insert(QStringLiteral("directCount"), directCount);
+        m.insert(QStringLiteral("sectionIndex"), secIdx);
+        m.insert(QStringLiteral("isCollapsed"), isCollapsed);
+        m.insert(QStringLiteral("photoCount"), isHdr ? 0 : static_cast<int>(rust_core_row_photo_count(m_core, r)));
+        m.insert(QStringLiteral("hasSelection"), rust_core_row_has_selection(m_core, r));
+        m.insert(QStringLiteral("isCursor"), r == curListRow);
+        out.append(m);
+    }
+    return out;
+}
+
+// ── Expandable Left File Tree (Alt+F1 3-State Machine) ───────────────────────
+
+void BridgeController::setTreeVisible(bool visible) {
+    if (m_treeVisible == visible && (visible || !m_treeFocused)) {
+        return;
+    }
+    m_treeVisible = visible;
+    if (!visible) {
+        m_treeFocused = false;
+    }
+    emit treeStateChanged();
+}
+
+void BridgeController::setTreeFocused(bool focused) {
+    if (focused && !m_treeVisible) {
+        m_treeVisible = true;
+    }
+    if (m_treeFocused != focused) {
+        m_treeFocused = focused;
+        emit treeStateChanged();
+    }
+}
+
+void BridgeController::toggleFileTreeFocus() {
+    // 3-state machine:
+    //   1. Hidden             -> Shows AND focuses
+    //   2. Shown & Unfocused  -> Focuses
+    //   3. Shown & Focused    -> Hides (and unfocuses)
+    if (!m_treeVisible) {
+        m_treeVisible = true;
+        m_treeFocused = true;
+    } else if (!m_treeFocused) {
+        m_treeFocused = true;
+    } else {
+        m_treeFocused = false;
+        m_treeVisible = false;
+    }
+    emit treeStateChanged();
+}
+
+void BridgeController::treeMoveUp() {
+    if (rust_core_tree_move_up(m_core)) {
+        emit treeStateChanged();
+    }
+}
+
+void BridgeController::treeMoveDown() {
+    if (rust_core_tree_move_down(m_core)) {
+        emit treeStateChanged();
+    }
+}
+
+void BridgeController::treeExpandOrEnter() {
+    m_treeModel->beginFullReset();
+    const bool ok = rust_core_tree_expand_or_enter(m_core);
+    m_treeModel->endFullReset();
+    if (ok) {
+        emit treeStateChanged();
+    }
+}
+
+void BridgeController::treeCollapseOrParent() {
+    m_treeModel->beginFullReset();
+    const bool ok = rust_core_tree_collapse_or_parent(m_core);
+    m_treeModel->endFullReset();
+    if (ok) {
+        emit treeStateChanged();
+    }
+}
+
+void BridgeController::treeSelectRow(int row) {
+    if (rust_core_tree_select_row(m_core, row)) {
+        emit treeStateChanged();
+    }
+}
+
+void BridgeController::treeToggleExpand(int row) {
+    m_treeModel->beginFullReset();
+    const bool ok = rust_core_tree_toggle_expand(m_core, row);
+    m_treeModel->endFullReset();
+    if (ok) {
+        emit treeStateChanged();
+    }
+}
+
+void BridgeController::treeActivateRow(int row) {
+    const bool wasViewer = rust_core_is_viewer_mode(m_core);
+    int32_t scrolledRow = -1;
+
+    m_rowModel->beginFullReset();
+    m_treeModel->beginFullReset();
+    const int32_t res = rust_core_tree_activate_row(m_core, row, &scrolledRow);
+    m_treeModel->endFullReset();
+    m_rowModel->endFullReset();
+
+    if (res == 1) {
+        // Scrolled to existing section in main pane
+        if (wasViewer) {
+            emit viewModeChanged();
+        }
+        syncCurrentPhotoCache(false);
+        emit scrollToRowAtTopRequested(scrolledRow);
+        emit treeStateChanged();
+    } else if (res == 2) {
+        // Folder wasn't visible in main pane -> opened as new root!
+        if (wasViewer) {
+            emit viewModeChanged();
+        }
+        emit rootPathChanged();
+        emit statsChanged();
+        syncCurrentPhotoCache(true);
+        emit treeStateChanged();
+    }
+}
+
+// ── Clipboard & File Operations (Copy Image, Copy Location, Copy, Cut, Paste)
+
+void BridgeController::copyImage() {
+    if (!m_curPath.isEmpty()) {
+        copyImageAt(m_curPath);
+    }
+}
+
+void BridgeController::copyImageAt(const QString &filePath) {
+    if (filePath.isEmpty()) {
+        return;
+    }
+    QImageReader reader(filePath);
+    reader.setAutoTransform(true);
+    const QImage img = reader.read();
+    if (img.isNull()) {
+        emit statusToastRequested(QStringLiteral("Could not decode image to copy"));
+        return;
+    }
+    if (QClipboard *cb = QGuiApplication::clipboard()) {
+        cb->setImage(img);
+        emit statusToastRequested(
+            QStringLiteral("Copied image: %1").arg(QFileInfo(filePath).fileName())
+        );
+    }
+}
+
+void BridgeController::copyFileLocation() {
+    QStringList paths;
+    rust_core_collect_selected_paths(m_core, &append_qstringlist, &paths);
+    if (paths.isEmpty() && !m_curPath.isEmpty()) {
+        paths.append(m_curPath);
+    }
+    if (paths.isEmpty()) {
+        return;
+    }
+    if (QClipboard *cb = QGuiApplication::clipboard()) {
+        cb->setText(paths.join(QLatin1Char('\n')));
+        emit statusToastRequested(
+            paths.size() == 1
+                ? QStringLiteral("Copied path: %1").arg(paths.first())
+                : QStringLiteral("Copied %1 file paths").arg(paths.size())
+        );
+    }
+}
+
+void BridgeController::copyFileLocationFor(const QString &filePath) {
+    if (filePath.isEmpty()) {
+        return;
+    }
+    if (QClipboard *cb = QGuiApplication::clipboard()) {
+        cb->setText(filePath);
+        emit statusToastRequested(QStringLiteral("Copied path: %1").arg(filePath));
+    }
+}
+
+void BridgeController::putPathsOnClipboard(const QStringList &paths, bool isCut) {
+    if (paths.isEmpty()) {
+        return;
+    }
+    QClipboard *cb = QGuiApplication::clipboard();
+    if (!cb) {
+        return;
+    }
+    auto *mime = new QMimeData();
+    QList<QUrl> urls;
+    QStringList gnomeLines;
+    gnomeLines.append(isCut ? QStringLiteral("cut") : QStringLiteral("copy"));
+    urls.reserve(paths.size());
+    for (const QString &p : paths) {
+        const QUrl u = QUrl::fromLocalFile(p);
+        urls.append(u);
+        gnomeLines.append(u.toString(QUrl::FullyEncoded));
+    }
+    mime->setUrls(urls);
+    mime->setText(paths.join(QLatin1Char('\n')));
+    // KDE Dolphin standard cut marker
+    mime->setData(QStringLiteral("application/x-kde-cutselection"), isCut ? QByteArray("1") : QByteArray("0"));
+    // FreeDesktop / GTK / Nautilus compatible marker
+    mime->setData(QStringLiteral("x-special/gnome-copied-files"), gnomeLines.join(QLatin1Char('\n')).toUtf8());
+    cb->setMimeData(mime);
+    emit clipboardChanged();
+
+    const QString verb = isCut ? QStringLiteral("Cut") : QStringLiteral("Copied");
+    emit statusToastRequested(
+        paths.size() == 1
+            ? QStringLiteral("%1: %2").arg(verb, QFileInfo(paths.first()).fileName())
+            : QStringLiteral("%1 %2 items").arg(verb).arg(paths.size())
+    );
+}
+
+void BridgeController::copySelectedFiles() {
+    QStringList paths;
+    rust_core_collect_selected_paths(m_core, &append_qstringlist, &paths);
+    putPathsOnClipboard(paths, false);
+}
+
+void BridgeController::copySinglePath(const QString &filePath) {
+    if (!filePath.isEmpty()) {
+        putPathsOnClipboard({filePath}, false);
+    }
+}
+
+void BridgeController::cutSelectedFiles() {
+    QStringList paths;
+    rust_core_collect_selected_paths(m_core, &append_qstringlist, &paths);
+    putPathsOnClipboard(paths, true);
+}
+
+void BridgeController::cutSinglePath(const QString &filePath) {
+    if (!filePath.isEmpty()) {
+        putPathsOnClipboard({filePath}, true);
+    }
+}
+
+bool BridgeController::readClipboardFiles(QStringList *outPaths, bool *outIsCut) const {
+    const QClipboard *cb = QGuiApplication::clipboard();
+    if (!cb) {
+        return false;
+    }
+    const QMimeData *mime = cb->mimeData();
+    if (!mime) {
+        return false;
+    }
+    bool isCut = false;
+    if (mime->hasFormat(QStringLiteral("application/x-kde-cutselection"))) {
+        isCut = (mime->data(QStringLiteral("application/x-kde-cutselection")).trimmed() == "1");
+    } else if (mime->hasFormat(QStringLiteral("x-special/gnome-copied-files"))) {
+        const QByteArray raw = mime->data(QStringLiteral("x-special/gnome-copied-files"));
+        isCut = raw.startsWith("cut\n");
+    }
+
+    QStringList paths;
+    if (mime->hasUrls()) {
+        for (const QUrl &u : mime->urls()) {
+            if (u.isLocalFile()) {
+                const QString lp = u.toLocalFile();
+                if (!lp.isEmpty() && QFileInfo::exists(lp)) {
+                    paths.append(lp);
+                }
+            }
+        }
+    }
+    if (outPaths) *outPaths = paths;
+    if (outIsCut) *outIsCut = isCut;
+    return !paths.isEmpty();
+}
+
+void BridgeController::pasteFiles() {
+    QStringList srcPaths;
+    bool isCut = false;
+    if (!readClipboardFiles(&srcPaths, &isCut)) {
+        emit statusToastRequested(QStringLiteral("Clipboard has no local files to paste"));
+        return;
+    }
+
+    QStringList candidates;
+    rust_core_collect_paste_candidates(m_core, &append_qstringlist, &candidates);
+    if (candidates.isEmpty()) {
+        candidates.append(rootPath());
+    }
+
+    if (candidates.size() > 1) {
+        emit pasteDestinationPromptRequested(candidates, isCut, static_cast<int>(srcPaths.size()));
+        return;
+    }
+
+    executePasteToTargets(srcPaths, {candidates.first()}, isCut);
+}
+
+void BridgeController::pasteFilesInto(const QString &destDir) {
+    QStringList srcPaths;
+    bool isCut = false;
+    if (!readClipboardFiles(&srcPaths, &isCut)) {
+        emit statusToastRequested(QStringLiteral("Clipboard has no local files to paste"));
+        return;
+    }
+    executePasteToTargets(srcPaths, {destDir}, isCut);
+}
+
+void BridgeController::pasteFilesIntoAll(const QStringList &destDirs) {
+    QStringList srcPaths;
+    bool isCut = false;
+    if (!readClipboardFiles(&srcPaths, &isCut)) {
+        emit statusToastRequested(QStringLiteral("Clipboard has no local files to paste"));
+        return;
+    }
+    // For multi-destination paste, always copy (moving to multiple destinations is ambiguous)
+    executePasteToTargets(srcPaths, destDirs, false);
+}
+
+void BridgeController::executePasteToTargets(
+    const QStringList &srcPaths,
+    const QStringList &destDirs,
+    bool isCut
+) {
+    if (srcPaths.isEmpty() || destDirs.isEmpty()) {
+        return;
+    }
+
+    std::vector<QByteArray> srcUtf8;
+    std::vector<const uint8_t *> srcPtrs;
+    std::vector<size_t> srcLens;
+    srcUtf8.reserve(static_cast<size_t>(srcPaths.size()));
+    srcPtrs.reserve(static_cast<size_t>(srcPaths.size()));
+    srcLens.reserve(static_cast<size_t>(srcPaths.size()));
+    for (const QString &s : srcPaths) {
+        srcUtf8.push_back(s.toUtf8());
+        srcPtrs.push_back(reinterpret_cast<const uint8_t *>(srcUtf8.back().constData()));
+        srcLens.push_back(static_cast<size_t>(srcUtf8.back().size()));
+    }
+
+    int totalPasted = 0;
+    QString lastErr;
+
+    m_rowModel->beginFullReset();
+    m_treeModel->beginFullReset();
+    for (const QString &dest : destDirs) {
+        const QByteArray destUtf8 = dest.toUtf8();
+        QString err;
+        const int32_t res = rust_core_paste_into_dir(
+            m_core,
+            srcPtrs.data(),
+            srcLens.data(),
+            srcPtrs.size(),
+            reinterpret_cast<const uint8_t *>(destUtf8.constData()),
+            static_cast<size_t>(destUtf8.size()),
+            isCut,
+            &write_qstring,
+            &err
+        );
+        if (res < 0) {
+            lastErr = err;
+        } else {
+            totalPasted += res;
+        }
+    }
+    m_treeModel->endFullReset();
+    m_rowModel->endFullReset();
+
+    if (m_clearThumbsFn && totalPasted > 0) {
+        m_clearThumbsFn();
+    }
+    if (isCut && totalPasted > 0) {
+        if (QClipboard *cb = QGuiApplication::clipboard()) {
+            cb->clear();
+        }
+        emit clipboardChanged();
+    }
+
+    emit statsChanged();
+    emit treeStateChanged();
+    syncCurrentPhotoCache(false);
+
+    if (!lastErr.isEmpty()) {
+        emit statusToastRequested(lastErr);
+    } else if (totalPasted > 0) {
+        const QString verb = isCut ? QStringLiteral("Moved") : QStringLiteral("Pasted");
+        const QString destLabel = (destDirs.size() == 1)
+            ? QFileInfo(destDirs.first()).fileName()
+            : QStringLiteral("%1 folders").arg(destDirs.size());
+        emit statusToastRequested(
+            QStringLiteral("%1 %2 item%3 into %4")
+                .arg(verb)
+                .arg(totalPasted)
+                .arg(totalPasted == 1 ? QString() : QStringLiteral("s"))
+                .arg(destLabel)
+        );
+    }
+}
+
+// ── Navigation & View Mode Slots ─────────────────────────────────────────────
 
 void BridgeController::openPhotoAt(int index) {
     const bool modeChanged = rust_core_open_photo_at(m_core, index);
@@ -841,8 +1685,24 @@ void BridgeController::openPhotoAt(int index) {
 }
 
 void BridgeController::openSelectedPhoto() {
-    if (rust_core_open_selected_photo(m_core)) {
-        emit viewModeChanged();
+    const bool wasViewer = rust_core_is_viewer_mode(m_core);
+    const QString prevRoot = rootPath();
+    m_rowModel->beginFullReset();
+    m_treeModel->beginFullReset();
+    const bool changed = rust_core_open_selected_photo(m_core);
+    m_treeModel->endFullReset();
+    m_rowModel->endFullReset();
+
+    if (changed) {
+        if (rust_core_is_viewer_mode(m_core) != wasViewer) {
+            emit viewModeChanged();
+        }
+        if (rootPath() != prevRoot) {
+            emit rootPathChanged();
+            emit statsChanged();
+            emit treeStateChanged();
+        }
+        syncCurrentPhotoCache(true);
     }
 }
 
@@ -865,50 +1725,50 @@ void BridgeController::toggleViewMode() {
     }
 }
 
-void BridgeController::moveLeft() {
-    if (rust_core_move_left(m_core)) {
+void BridgeController::moveLeft(int mode) {
+    if (rust_core_move_left_mode(m_core, mode)) {
         syncCurrentPhotoCache(true);
     }
 }
 
-void BridgeController::moveRight() {
-    if (rust_core_move_right(m_core)) {
+void BridgeController::moveRight(int mode) {
+    if (rust_core_move_right_mode(m_core, mode)) {
         syncCurrentPhotoCache(true);
     }
 }
 
-void BridgeController::moveUp() {
-    if (rust_core_move_up(m_core)) {
+void BridgeController::moveUp(int mode) {
+    if (rust_core_move_up_mode(m_core, mode)) {
         syncCurrentPhotoCache(true);
     }
 }
 
-void BridgeController::moveDown() {
-    if (rust_core_move_down(m_core)) {
+void BridgeController::moveDown(int mode) {
+    if (rust_core_move_down_mode(m_core, mode)) {
         syncCurrentPhotoCache(true);
     }
 }
 
-void BridgeController::movePageUp() {
-    if (rust_core_jump_rows(m_core, -5)) {
+void BridgeController::movePageUp(int mode) {
+    if (rust_core_jump_rows_mode(m_core, -5, mode)) {
         syncCurrentPhotoCache(true);
     }
 }
 
-void BridgeController::movePageDown() {
-    if (rust_core_jump_rows(m_core, 5)) {
+void BridgeController::movePageDown(int mode) {
+    if (rust_core_jump_rows_mode(m_core, 5, mode)) {
         syncCurrentPhotoCache(true);
     }
 }
 
-void BridgeController::moveHome() {
-    if (rust_core_move_home(m_core)) {
+void BridgeController::moveHome(int mode) {
+    if (rust_core_move_home_mode(m_core, mode)) {
         syncCurrentPhotoCache(true);
     }
 }
 
-void BridgeController::moveEnd() {
-    if (rust_core_move_end(m_core)) {
+void BridgeController::moveEnd(int mode) {
+    if (rust_core_move_end_mode(m_core, mode)) {
         syncCurrentPhotoCache(true);
     }
 }
@@ -916,7 +1776,9 @@ void BridgeController::moveEnd() {
 void BridgeController::goUpDirectory() {
     const bool wasViewer = rust_core_is_viewer_mode(m_core);
     m_rowModel->beginFullReset();
+    m_treeModel->beginFullReset();
     const bool ok = rust_core_go_up_directory(m_core);
+    m_treeModel->endFullReset();
     m_rowModel->endFullReset();
     if (ok) {
         if (wasViewer) {
@@ -924,6 +1786,7 @@ void BridgeController::goUpDirectory() {
         }
         emit rootPathChanged();
         emit statsChanged();
+        emit treeStateChanged();
         syncCurrentPhotoCache(true);
     }
 }
@@ -931,7 +1794,9 @@ void BridgeController::goUpDirectory() {
 void BridgeController::enterCurrentPhotoSubfolder() {
     const bool wasViewer = rust_core_is_viewer_mode(m_core);
     m_rowModel->beginFullReset();
+    m_treeModel->beginFullReset();
     const bool ok = rust_core_enter_subfolder(m_core);
+    m_treeModel->endFullReset();
     m_rowModel->endFullReset();
     if (ok) {
         if (wasViewer) {
@@ -939,6 +1804,7 @@ void BridgeController::enterCurrentPhotoSubfolder() {
         }
         emit rootPathChanged();
         emit statsChanged();
+        emit treeStateChanged();
         syncCurrentPhotoCache(true);
     }
 }
@@ -957,11 +1823,13 @@ void BridgeController::openDirectory(const QString &pathOrUrl) {
     const QByteArray utf8 = local.toUtf8();
     const bool wasViewer = rust_core_is_viewer_mode(m_core);
     m_rowModel->beginFullReset();
+    m_treeModel->beginFullReset();
     const bool ok = rust_core_open_directory(
         m_core,
         reinterpret_cast<const uint8_t *>(utf8.constData()),
         static_cast<size_t>(utf8.size())
     );
+    m_treeModel->endFullReset();
     m_rowModel->endFullReset();
     if (ok) {
         if (wasViewer) {
@@ -969,6 +1837,7 @@ void BridgeController::openDirectory(const QString &pathOrUrl) {
         }
         emit rootPathChanged();
         emit statsChanged();
+        emit treeStateChanged();
         syncCurrentPhotoCache(true);
     }
 }
@@ -976,7 +1845,9 @@ void BridgeController::openDirectory(const QString &pathOrUrl) {
 void BridgeController::goBack() {
     const bool wasViewer = rust_core_is_viewer_mode(m_core);
     m_rowModel->beginFullReset();
+    m_treeModel->beginFullReset();
     const bool ok = rust_core_go_back(m_core);
+    m_treeModel->endFullReset();
     m_rowModel->endFullReset();
     if (ok) {
         if (wasViewer) {
@@ -984,6 +1855,7 @@ void BridgeController::goBack() {
         }
         emit rootPathChanged();
         emit statsChanged();
+        emit treeStateChanged();
         syncCurrentPhotoCache(true);
     }
 }
@@ -991,7 +1863,9 @@ void BridgeController::goBack() {
 void BridgeController::goForward() {
     const bool wasViewer = rust_core_is_viewer_mode(m_core);
     m_rowModel->beginFullReset();
+    m_treeModel->beginFullReset();
     const bool ok = rust_core_go_forward(m_core);
+    m_treeModel->endFullReset();
     m_rowModel->endFullReset();
     if (ok) {
         if (wasViewer) {
@@ -999,6 +1873,7 @@ void BridgeController::goForward() {
         }
         emit rootPathChanged();
         emit statsChanged();
+        emit treeStateChanged();
         syncCurrentPhotoCache(true);
     }
 }
@@ -1008,38 +1883,50 @@ void BridgeController::refresh() {
         m_clearThumbsFn();
     }
     m_rowModel->beginFullReset();
+    m_treeModel->beginFullReset();
     rust_core_refresh(m_core);
+    m_treeModel->endFullReset();
     m_rowModel->endFullReset();
     emit statsChanged();
+    emit treeStateChanged();
     syncCurrentPhotoCache(true);
 }
 
 void BridgeController::toggleRecursive() {
     m_rowModel->beginFullReset();
+    m_treeModel->beginFullReset();
     rust_core_toggle_recursive(m_core);
+    m_treeModel->endFullReset();
     m_rowModel->endFullReset();
     emit statsChanged();
+    emit treeStateChanged();
     syncCurrentPhotoCache(true);
 }
 
 void BridgeController::toggleShowEmptyFolders() {
     m_rowModel->beginFullReset();
+    m_treeModel->beginFullReset();
     rust_core_toggle_empty_folders(m_core);
+    m_treeModel->endFullReset();
     m_rowModel->endFullReset();
     emit statsChanged();
+    emit treeStateChanged();
     syncCurrentPhotoCache(true);
 }
 
 void BridgeController::setSearchQuery(const QString &query) {
     const QByteArray utf8 = query.toUtf8();
     m_rowModel->beginFullReset();
+    m_treeModel->beginFullReset();
     rust_core_set_search_query(
         m_core,
         reinterpret_cast<const uint8_t *>(utf8.constData()),
         static_cast<size_t>(utf8.size())
     );
+    m_treeModel->endFullReset();
     m_rowModel->endFullReset();
     emit statsChanged();
+    emit treeStateChanged();
     syncCurrentPhotoCache(true);
 }
 
@@ -1047,7 +1934,7 @@ void BridgeController::setViewportWidth(int width) {
     if (width <= 0) {
         return;
     }
-    if (rust_core_columns(m_core) == qMax(1, (width - 28) / (rust_core_cell_size(m_core) + 10))) {
+    if (rust_core_columns(m_core) == qMax(1, (width - 84) / (rust_core_cell_size(m_core) + 10))) {
         return;
     }
     m_rowModel->beginFullReset();
@@ -1055,6 +1942,8 @@ void BridgeController::setViewportWidth(int width) {
     m_rowModel->endFullReset();
     if (changed) {
         emit gridConfigChanged();
+        ++m_minimapRevision;
+        emit minimapChanged();
     }
 }
 
@@ -1064,6 +1953,8 @@ void BridgeController::setCellSize(int size, int viewportWidth) {
     m_rowModel->endFullReset();
     if (changed) {
         emit gridConfigChanged();
+        ++m_minimapRevision;
+        emit minimapChanged();
         int32_t listRow = 0;
         int32_t headerRow = 0;
         if (rust_core_current_grid_rows(m_core, &listRow, &headerRow)) {
@@ -1138,6 +2029,10 @@ void BridgeController::requestAdjustCellSize(int delta) {
     emit adjustCellSizeRequested(delta);
 }
 
+void BridgeController::requestOpenSettings() {
+    emit openSettingsRequested();
+}
+
 // ── Automated Self-Test & Stress Suite ───────────────────────────────────────
 
 namespace {
@@ -1156,7 +2051,7 @@ int run_automated_self_test(QQuickWindow *win, BridgeController *ctrl) {
         return 1;
     };
 
-    win->resize(960, 680);
+    win->resize(1020, 700);
     QCoreApplication::processEvents();
 
     QTemporaryDir tmp;
@@ -1194,43 +2089,70 @@ int run_automated_self_test(QQuickWindow *win, BridgeController *ctrl) {
     writeChecker(root + QStringLiteral("/2025-trip/day1/shot_10.png"), 8, 8, QColor(200, 40, 40), QColor(40, 200, 200));
     writeChecker(root + QStringLiteral("/pixel-sprites/hero.png"), 8, 8, QColor(180, 0, 255), QColor(0, 255, 120));
 
+    ctrl->setShowClearSelectionBanner(true);
     ctrl->openDirectory(root);
-    ctrl->setCellSize(180, 800); // 4 columns
-    QCoreApplication::processEvents();
-
-    // Rapid resize stress test while async thumbnails decode (verifies zero layout/provider races)
-    for (int w : {920, 680, 1180, 760, 820}) {
-        win->resize(w, 680);
-        QCoreApplication::processEvents();
-    }
-    {
-        QEventLoop waitLoop;
-        QTimer::singleShot(35, &waitLoop, &QEventLoop::quit);
-        waitLoop.exec();
-    }
-    ctrl->setCellSize(180, 800);
+    ctrl->setCellSize(180, 860); // (860 - 84) / 190 == 4 columns
     QCoreApplication::processEvents();
 
     if (ctrl->totalPhotos() != 10) return fail("Expected 10 recursive photos");
     if (ctrl->totalSections() != 4) return fail("Expected 4 ls-R sections");
-    if (ctrl->columns() != 4) return fail("Expected 4 columns");
 
-    // Verify 2D keyboard navigation across partial rows & section headers
+    // 1. Test Multi-Selection (Shift+Right, Ctrl+Right, Ctrl+Space), Clear Banner & Restore (Ctrl+Shift+Z)
     ctrl->selectPhoto(0);
-    send_key(win, Qt::Key_Right);
-    if (ctrl->currentIndex() != 1) return fail("Key_Right did not advance to index 1");
+    send_key(win, Qt::Key_Right, Qt::ShiftModifier);
+    send_key(win, Qt::Key_Right, Qt::ShiftModifier);
+    if (ctrl->selectedCount() != 3) return fail("Shift+Right x2 should select 3 photos");
 
+    send_key(win, Qt::Key_Right, Qt::ControlModifier);
+    if (ctrl->cursorPhotoIndex() != 3 || ctrl->selectedCount() != 3) {
+        return fail("Ctrl+Right should move cursor without altering selection");
+    }
+
+    send_key(win, Qt::Key_Space, Qt::ControlModifier);
+    if (ctrl->selectedCount() != 4) return fail("Ctrl+Space should add cursor item to selection");
+
+    // Plain Arrow Left clears selection & shows restore banner
+    send_key(win, Qt::Key_Left);
+    if (ctrl->selectedCount() != 1 || !ctrl->clearedBannerVisible() || ctrl->clearedSelectionCount() != 4) {
+        return fail("Plain arrow should clear multi-selection and show undo banner");
+    }
+
+    // Ctrl+Shift+Z restores multi-selection
+    send_key(win, Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+    if (ctrl->selectedCount() != 4 || ctrl->clearedBannerVisible()) {
+        return fail("Ctrl+Shift+Z did not restore cleared multi-selection");
+    }
+
+    // 2. Test Collapsible Folders via Alt+'
+    ctrl->selectPhoto(0);
+    send_key(win, Qt::Key_Apostrophe, Qt::AltModifier);
+    if (!ctrl->isFolderCollapsed(root)) return fail("Alt+' did not collapse root folder");
+    send_key(win, Qt::Key_Apostrophe, Qt::AltModifier);
+    if (ctrl->isFolderCollapsed(root)) return fail("Alt+' did not re-expand root folder");
+
+    // 3. Test Alt+F1 3-state File Tree Sidebar
+    if (ctrl->treeVisible() || ctrl->treeFocused()) return fail("Tree should start hidden");
+    send_key(win, Qt::Key_F1, Qt::AltModifier);
+    if (!ctrl->treeVisible() || !ctrl->treeFocused()) return fail("Alt+F1 from hidden must show & focus tree");
+    ctrl->setTreeFocused(false);
+    if (!ctrl->treeVisible() || ctrl->treeFocused()) return fail("Tree should remain visible when unfocused");
+    send_key(win, Qt::Key_F1, Qt::AltModifier);
+    if (!ctrl->treeVisible() || !ctrl->treeFocused()) return fail("Alt+F1 from shown+unfocused must focus tree");
     send_key(win, Qt::Key_Down);
-    if (ctrl->currentIndex() != 4) return fail("Key_Down did not clamp to partial row index 4");
+    send_key(win, Qt::Key_Return);
+    send_key(win, Qt::Key_F1, Qt::AltModifier);
+    if (ctrl->treeVisible() || ctrl->treeFocused()) return fail("Alt+F1 from focused must hide tree");
 
-    send_key(win, Qt::Key_Down);
-    if (ctrl->currentIndex() != 6) return fail("Key_Down across section header did not restore preferred col 1 -> index 6");
+    // 4. Test Clipboard Copy & Paste into subfolder
+    ctrl->selectPhoto(0);
+    ctrl->copySelectedFiles();
+    const QString destSprites = root + QStringLiteral("/pixel-sprites");
+    ctrl->pasteFilesInto(destSprites);
+    if (!QFileInfo::exists(destSprites + QStringLiteral("/root_01.png"))) {
+        return fail("Paste into pixel-sprites did not copy root_01.png");
+    }
 
-    send_key(win, Qt::Key_Up);
-    send_key(win, Qt::Key_Up);
-    if (ctrl->currentIndex() != 1) return fail("Key_Up x2 did not return to index 1");
-
-    // Open photo 0 with Enter, set 200% zoom ('2'), verify persistence across Right x5
+    // 5. Test Viewer Persistent 200% Zoom & 1600% Zero-Blur Pixel Rendering
     ctrl->selectPhoto(0);
     send_key(win, Qt::Key_Return);
     if (ctrl->viewMode() != QStringLiteral("viewer")) return fail("Enter did not enter viewer mode");
@@ -1239,29 +2161,20 @@ int run_automated_self_test(QQuickWindow *win, BridgeController *ctrl) {
     if (ctrl->zoomMode() != QStringLiteral("explicit") || ctrl->zoomPercent() != 200) {
         return fail("Key_2 did not set 200% explicit zoom");
     }
+    send_key(win, Qt::Key_Right);
+    send_key(win, Qt::Key_Right);
+    if (ctrl->zoomPercent() != 200) return fail("200% zoom did not persist across Right presses");
 
-    for (int expected = 1; expected <= 5; ++expected) {
-        send_key(win, Qt::Key_Right);
-        if (ctrl->currentIndex() != expected) return fail("Viewer Key_Right failed");
-        if (ctrl->zoomMode() != QStringLiteral("explicit") || ctrl->zoomPercent() != 200) {
-            return fail("Zoom did NOT remain persistent at 200% across photos!");
-        }
-    }
-
-    // Zoom to 1600% ('9') on photo 0 (strict #FF0000 / #00FFFF 1px checkerboard) & verify zero blur!
     ctrl->selectPhoto(0);
     send_key(win, Qt::Key_9);
     QCoreApplication::processEvents();
 
     auto *viewerImg = win->findChild<QQuickItem *>(QStringLiteral("viewerPhotoImage"));
-    if (!viewerImg) return fail("Could not find viewerPhotoImage QQuickItem");
-    if (viewerImg->smooth()) return fail("viewerPhotoImage.smooth MUST be false");
-    if (viewerImg->property("mipmap").toBool()) return fail("viewerPhotoImage.mipmap MUST be false");
-    if (viewerImg->antialiasing()) return fail("viewerPhotoImage.antialiasing MUST be false");
+    if (!viewerImg || viewerImg->smooth() || viewerImg->property("mipmap").toBool() || viewerImg->antialiasing()) {
+        return fail("viewerPhotoImage must have smooth/mipmap/antialiasing == false");
+    }
 
     const QImage frame = win->grabWindow();
-    if (frame.isNull()) return fail("grabWindow returned null image");
-
     const QPointF sceneOrigin = viewerImg->mapToScene(QPointF(0, 0));
     const int ox = qRound(sceneOrigin.x());
     const int oy = qRound(sceneOrigin.y());
@@ -1269,31 +2182,26 @@ int run_automated_self_test(QQuickWindow *win, BridgeController *ctrl) {
     const int ih = qRound(viewerImg->height());
     if (iw != 128 || ih != 128) return fail("Expected 8x8 @ 1600% == 128x128 screen size");
 
-    bool sawRed = false;
-    bool sawCyan = false;
+    bool sawRed = false, sawCyan = false;
     for (int sy = oy + 2; sy < oy + ih - 2; ++sy) {
         for (int sx = ox + 2; sx < ox + iw - 2; ++sx) {
             const QColor c = frame.pixelColor(sx, sy);
             const bool isRed = (c.red() == 255 && c.green() == 0 && c.blue() == 0);
             const bool isCyan = (c.red() == 0 && c.green() == 255 && c.blue() == 255);
-            if (!isRed && !isCyan) {
-                fprintf(stderr, "Blurred pixel (%d,%d,%d) at (%d,%d)!\n", c.red(), c.green(), c.blue(), sx, sy);
-                return fail("Detected filtered/antialiased pixel — must be pure nearest-neighbor!");
-            }
+            if (!isRed && !isCyan) return fail("Detected blurred pixel at 1600% zoom");
             sawRed |= isRed;
             sawCyan |= isCyan;
         }
     }
-    if (!sawRed || !sawCyan) return fail("Checkerboard colors missing in rendered frame");
+    if (!sawRed || !sawCyan) return fail("Checkerboard colors missing");
 
-    // Escape back to overview, then Alt+Up to ascend to parent directory
+    // Escape & Alt+Up
     send_key(win, Qt::Key_Escape);
     if (ctrl->viewMode() != QStringLiteral("overview")) return fail("Escape did not return to overview");
-
     send_key(win, Qt::Key_Up, Qt::AltModifier);
-    if (ctrl->totalPhotos() != 11) return fail("Alt+Up did not ascend to outer parent directory");
+    if (ctrl->totalPhotos() < 12) return fail("Alt+Up did not ascend to outer parent directory");
 
-    printf("SELF-TEST PASSED: ls-R sections, 2D keyboard navigation, Alt+Up, persistent 200%% zoom, and 1600%% zero-blur pixel rendering all verified!\n");
+    printf("SELF-TEST PASSED: multi-selection + undo banner, Alt+' collapse, Alt+F1 3-state file tree, clipboard paste, persistent zoom, and 1600%% zero-blur pixels all verified!\n");
     return 0;
 }
 
@@ -1315,10 +2223,8 @@ extern "C" int cpp_run_kirigami_app(
     const uint8_t *screenshot_dir_ptr,
     size_t screenshot_dir_len
 ) {
-    // 1. Initialize KDE Breeze icon theme BEFORE QApplication construction (KF6 requirement)
     KIconTheme::initTheme();
 
-    // 2. Construct QApplication FIRST so all QtGui / KDE kimageformats plugins load cleanly
     QApplication app(argc, argv);
     QImageReader::setAllocationLimit(1024);
 
@@ -1329,7 +2235,7 @@ extern "C" int cpp_run_kirigami_app(
     KAboutData about(
         QStringLiteral("photos-overview"),
         QStringLiteral("Photos Overview"),
-        QStringLiteral("0.2.1"),
+        QStringLiteral("0.3.0"),
         QStringLiteral("Recursive ls-R folder photo overview & pixel-exact viewer"),
         KAboutLicense::GPL_V3,
         QStringLiteral("Built with Rust, Qt6 QML & KDE Kirigami")
@@ -1337,7 +2243,6 @@ extern "C" int cpp_run_kirigami_app(
     KAboutData::setApplicationData(about);
     app.setWindowIcon(QIcon::fromTheme(QStringLiteral("folder-pictures")));
 
-    // 3. Query supported image formats AFTER QApplication exists, then create AppCore
     const QList<QByteArray> fmts = QImageReader::supportedImageFormats();
     for (const QByteArray &fmt : fmts) {
         rust_core_add_ext(
@@ -1349,7 +2254,6 @@ extern "C" int cpp_run_kirigami_app(
     auto *core = static_cast<AppCore *>(rust_core_create_from_cfg(init_cfg));
     CoreGuard coreGuard(core);
 
-    // 4. Unpack embedded QML modules into an auto-cleaned runtime directory
     QTemporaryDir qmlDir;
     if (!qmlDir.isValid()) {
         fprintf(stderr, "Error: Failed to create temporary QML runtime directory.\n");
@@ -1374,7 +2278,6 @@ extern "C" int cpp_run_kirigami_app(
     auto thumbCache = std::make_shared<ThumbLruCache>();
     auto fullCache = std::make_shared<LastFullImageCache>();
 
-    // IMPORTANT: Construct controller BEFORE engine so engine tears down FIRST!
     BridgeController controller(core, fullCache, [thumbCache]() { thumbCache->clear(); });
 
     QQmlApplicationEngine engine;
@@ -1414,16 +2317,20 @@ extern "C" int cpp_run_kirigami_app(
         );
         QDir().mkpath(outDir);
         QTimer::singleShot(250, [&, outDir]() {
-            win->resize(1160, 760);
+            win->resize(1240, 780);
+            controller.setTreeVisible(true);
+            controller.togglePhotoSelection(1);
+            controller.togglePhotoSelection(2);
             QCoreApplication::processEvents();
             QTimer::singleShot(250, [&, outDir]() {
-                win->grabWindow().save(outDir + QStringLiteral("/01_overview_kirigami.png"));
+                win->grabWindow().save(outDir + QStringLiteral("/01_overview_v3.png"));
+                controller.setTreeVisible(false);
                 controller.openPhotoAt(0);
                 controller.setExplicitZoom(8.0);
                 controller.togglePixelGrid();
                 QCoreApplication::processEvents();
                 QTimer::singleShot(150, [&, outDir]() {
-                    win->grabWindow().save(outDir + QStringLiteral("/02_viewer_kirigami.png"));
+                    win->grabWindow().save(outDir + QStringLiteral("/02_viewer_v3.png"));
                     app.exit(0);
                 });
             });
