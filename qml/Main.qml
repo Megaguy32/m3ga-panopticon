@@ -8,10 +8,10 @@ import org.kde.kirigami as Kirigami
 Kirigami.ApplicationWindow {
     id: rootWin
     visible: true
-    width: 1240
-    height: 800
-    minimumWidth: 680
-    minimumHeight: 460
+    width: 1280
+    height: 820
+    minimumWidth: 720
+    minimumHeight: 480
 
     title: {
         if (appController.viewMode === "viewer" && appController.currentFileName.length > 0) {
@@ -24,7 +24,11 @@ Kirigami.ApplicationWindow {
     }
 
     property bool editingPath: false
-    readonly property bool modalOpen: aboutDialog.visible || mainGlobalDrawer.drawerOpen
+    readonly property bool modalOpen: settingsDialog.visible
+                                      || pasteDestDialog.visible
+                                      || mainGlobalDrawer.drawerOpen
+                                      || overviewPage.contextMenuOpen
+                                      || viewerPage.contextMenuOpen
 
     function restoreCanvasFocus() {
         editingPath = false
@@ -49,6 +53,18 @@ Kirigami.ApplicationWindow {
             searchField.forceActiveFocus()
             searchField.selectAll()
         }
+        function onOpenSettingsRequested() {
+            settingsDialog.open()
+        }
+        function onStatusToastRequested(msg) {
+            rootWin.showPassiveNotification(msg, 2400)
+        }
+        function onPasteDestinationPromptRequested(candidates, isCut, fileCount) {
+            pasteDestDialog.candidateDirs = candidates
+            pasteDestDialog.isCutOp = isCut
+            pasteDestDialog.itemCount = fileCount
+            pasteDestDialog.open()
+        }
     }
 
     FolderDialog {
@@ -65,59 +81,125 @@ Kirigami.ApplicationWindow {
         onRejected: rootWin.restoreCanvasFocus()
     }
 
-    // Clean, zero-warning Kirigami Dialog for Keyboard Shortcuts & About
+    // ── Multi-Folder Paste Destination Dialog ────────────────────────────────
     Kirigami.Dialog {
-        id: aboutDialog
-        title: "Photos Overview — Shortcuts & About"
+        id: pasteDestDialog
+        title: (isCutOp ? "Move " : "Paste ") + itemCount + (itemCount === 1 ? " item" : " items") + " — Choose Folder"
         preferredWidth: Kirigami.Units.gridUnit * 28
+        standardButtons: Kirigami.Dialog.Cancel
+        padding: Kirigami.Units.largeSpacing
+
+        property var candidateDirs: []
+        property bool isCutOp: false
+        property int itemCount: 1
+
+        ColumnLayout {
+            spacing: Kirigami.Units.mediumSpacing
+
+            QQC2.Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: "Multiple folders are selected. Choose which folder to " + (pasteDestDialog.isCutOp ? "move" : "paste") + " into:"
+            }
+
+            Repeater {
+                model: pasteDestDialog.candidateDirs
+
+                delegate: QQC2.ItemDelegate {
+                    required property string modelData
+                    Layout.fillWidth: true
+                    icon.name: "folder"
+                    text: modelData
+                    onClicked: {
+                        const dest = modelData
+                        pasteDestDialog.close()
+                        Qt.callLater(function() {
+                            appController.pasteFilesInto(dest)
+                        })
+                    }
+                }
+            }
+
+            Kirigami.Separator {
+                visible: !pasteDestDialog.isCutOp && pasteDestDialog.candidateDirs.length > 1
+                Layout.fillWidth: true
+            }
+
+            QQC2.Button {
+                visible: !pasteDestDialog.isCutOp && pasteDestDialog.candidateDirs.length > 1
+                Layout.fillWidth: true
+                icon.name: "edit-paste"
+                text: "Copy into all " + pasteDestDialog.candidateDirs.length + " selected folders"
+                onClicked: {
+                    const allDirs = pasteDestDialog.candidateDirs
+                    pasteDestDialog.close()
+                    Qt.callLater(function() {
+                        appController.pasteFilesIntoAll(allDirs)
+                    })
+                }
+            }
+        }
+    }
+
+    // ── Settings & Keyboard Shortcuts Dialog (Ctrl+,) ────────────────────────
+    Kirigami.Dialog {
+        id: settingsDialog
+        title: "Settings & Keyboard Shortcuts"
+        preferredWidth: Kirigami.Units.gridUnit * 32
         standardButtons: Kirigami.Dialog.Close
         padding: Kirigami.Units.largeSpacing
 
         ColumnLayout {
             spacing: Kirigami.Units.mediumSpacing
 
-            RowLayout {
-                spacing: Kirigami.Units.largeSpacing
-                Kirigami.Icon {
-                    source: "folder-pictures"
-                    Layout.preferredWidth: Kirigami.Units.iconSizes.large
-                    Layout.preferredHeight: Kirigami.Units.iconSizes.large
-                }
-                ColumnLayout {
-                    spacing: 2
-                    Kirigami.Heading {
-                        level: 2
-                        text: "Photos Overview 0.2.1"
-                    }
-                    QQC2.Label {
-                        text: "Built with Rust, Qt6 QML & KDE Kirigami"
-                        color: Kirigami.Theme.disabledTextColor
-                    }
-                }
+            Kirigami.Heading {
+                level: 3
+                text: "Selection Notifications"
+            }
+
+            QQC2.CheckBox {
+                Layout.fillWidth: true
+                text: "Show restore banner when multi-selection is cleared by arrow keys"
+                checked: appController.showClearSelectionBanner
+                onToggled: appController.setShowClearSelectionBanner(checked)
             }
 
             Kirigami.Separator { Layout.fillWidth: true }
+
+            Kirigami.Heading {
+                level: 3
+                text: "Keyboard Shortcuts"
+            }
 
             QQC2.Label {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 font.family: "monospace"
-                text: "• Arrows: Navigate 2D overview grid / Prev & Next photo\n" +
-                      "• Enter / Esc: Open selected photo / Return to overview\n" +
+                text: "• Alt+F1: File Tree Sidebar (Hidden → Show+Focus → Hide)\n" +
+                      "• Alt+': Collapse / Expand current or selected folders\n" +
+                      "• Arrows: Clear selection & move cursor (shows undo banner)\n" +
+                      "• Ctrl+Arrows / Ctrl+Space: Move cursor / Toggle selection\n" +
+                      "• Shift+Arrows: Range select photos & folders\n" +
+                      "• Ctrl+Shift+Z (or Alt+Z): Restore cleared multi-selection\n" +
+                      "• Ctrl+C / Ctrl+Shift+C / Ctrl+Alt+C: Copy files / image / path\n" +
+                      "• Ctrl+X / Ctrl+V: Cut / Paste into current or chosen folder\n" +
+                      "• Enter / Esc: Open photo / Return to overview\n" +
                       "• Alt+Up / Alt+Down: Parent folder / Enter photo's subfolder\n" +
-                      "• Alt+Left / Alt+Right: Folder history Back / Forward\n" +
-                      "• 1 / 2 / 3 / 4 / 8 / 9: Persistent 100%..1600% zoom\n" +
-                      "• + / − / Wheel: Zoom in/out (locked across photos)\n" +
-                      "• 0 or F: Reset to Fit-to-Window\n" +
-                      "• G: Toggle 1px pixel grid (≥600% zoom)\n" +
-                      "• WASD / Drag: Pan zoomed image"
+                      "• 1 / 2 / 4 / 8 / 9 / 0 / Wheel: Persistent pixel-exact zoom"
             }
         }
     }
 
-    // Separate Overview & Viewer action lists so Kirigami ActionToolBar never cancels
-    // async delegate incubation on hidden actions!
+    // Separate Overview & Viewer action lists for zero ActionToolBar warnings
     property list<Kirigami.Action> overviewActions: [
+        Kirigami.Action {
+            icon.name: "view-sidetree"
+            text: "Folders"
+            tooltip: "Toggle / Focus Left File Tree Sidebar (Alt+F1)"
+            checkable: true
+            checked: appController.treeVisible
+            onTriggered: appController.toggleFileTreeFocus()
+        },
         Kirigami.Action {
             icon.name: "go-previous"
             text: "Back"
@@ -190,7 +272,7 @@ Kirigami.ApplicationWindow {
             tooltip: "Previous Photo — Keeps Zoom (Left)"
             enabled: appController.currentIndex > 0
             displayHint: Kirigami.DisplayHint.IconOnly
-            onTriggered: appController.moveLeft()
+            onTriggered: appController.moveLeft(0)
         },
         Kirigami.Action {
             icon.name: "arrow-right"
@@ -198,7 +280,7 @@ Kirigami.ApplicationWindow {
             tooltip: "Next Photo — Keeps Zoom (Right)"
             enabled: appController.currentIndex >= 0 && appController.currentIndex < appController.totalPhotos - 1
             displayHint: Kirigami.DisplayHint.IconOnly
-            onTriggered: appController.moveRight()
+            onTriggered: appController.moveRight(0)
         },
         Kirigami.Action {
             icon.name: "zoom-out"
@@ -252,7 +334,7 @@ Kirigami.ApplicationWindow {
         }
     ]
 
-    // ── KDE Kirigami Global Hamburger / Sidebar Drawer ───────────────────────
+    // ── KDE Kirigami Global Hamburger Drawer ─────────────────────────────────
     globalDrawer: Kirigami.GlobalDrawer {
         id: mainGlobalDrawer
         title: "Photos Overview"
@@ -264,6 +346,13 @@ Kirigami.ApplicationWindow {
                 text: "Open Folder…"
                 icon.name: "folder-open"
                 onTriggered: folderDialog.open()
+            },
+            Kirigami.Action {
+                text: "File Tree Sidebar (Alt+F1)"
+                icon.name: "view-sidetree"
+                checkable: true
+                checked: appController.treeVisible
+                onTriggered: appController.toggleFileTreeFocus()
             },
             Kirigami.Action {
                 text: "Parent Directory (Alt+Up)"
@@ -289,7 +378,12 @@ Kirigami.ApplicationWindow {
                 onTriggered: Qt.callLater(function() { appController.toggleShowEmptyFolders() })
             },
             Kirigami.Action {
-                text: "Refresh"
+                text: "Collapse / Expand Folder (Alt+')"
+                icon.name: "view-list-details"
+                onTriggered: Qt.callLater(function() { appController.toggleCollapseSelectedOrCurrent() })
+            },
+            Kirigami.Action {
+                text: "Refresh (F5)"
                 icon.name: "view-refresh"
                 onTriggered: Qt.callLater(function() { appController.refresh() })
             },
@@ -297,9 +391,9 @@ Kirigami.ApplicationWindow {
                 separator: true
             },
             Kirigami.Action {
-                text: "Shortcuts & About"
-                icon.name: "help-about"
-                onTriggered: aboutDialog.open()
+                text: "Settings & Shortcuts… (Ctrl+,)"
+                icon.name: "configure"
+                onTriggered: settingsDialog.open()
             },
             Kirigami.Action {
                 text: "Quit"
@@ -309,7 +403,7 @@ Kirigami.ApplicationWindow {
         ]
     }
 
-    // ── Main Kirigami Page (Overview + Pixel-Exact Viewer) ───────────────────
+    // ── Main Kirigami Page (Left File Tree + Overview / Viewer) ──────────────
     pageStack.initialPage: Kirigami.Page {
         id: mainPage
         padding: 0
@@ -321,7 +415,7 @@ Kirigami.ApplicationWindow {
                  ? rootWin.viewerActions
                  : rootWin.overviewActions
 
-        // ── Dolphin-style Kirigami Location Breadcrumbs & Filter Sub-Header ──
+        // ── Dolphin-style Location Breadcrumbs & Search Sub-Header ───────────
         header: Rectangle {
             Kirigami.Theme.colorSet: Kirigami.Theme.Header
             Kirigami.Theme.inherit: false
@@ -429,7 +523,7 @@ Kirigami.ApplicationWindow {
                 Kirigami.SearchField {
                     id: searchField
                     visible: appController.viewMode === "overview"
-                    Layout.preferredWidth: 210
+                    Layout.preferredWidth: 200
                     placeholderText: "Filter photos…"
                     delaySearch: false
                     onTextChanged: {
@@ -458,7 +552,7 @@ Kirigami.ApplicationWindow {
 
                     QQC2.Slider {
                         focusPolicy: Qt.NoFocus
-                        Layout.preferredWidth: 96
+                        Layout.preferredWidth: 90
                         from: 96
                         to: 360
                         stepSize: 12
@@ -483,22 +577,223 @@ Kirigami.ApplicationWindow {
             }
         }
 
-        // ── Overview + Pixel-Exact Viewer Stage ──────────────────────────────
-        Item {
+        // ── Main Content Row: Expandable Left File Tree + Overview / Viewer ──
+        RowLayout {
             id: canvasStage
             anchors.fill: parent
+            spacing: 0
             focus: true
 
-            OverviewPage {
-                id: overviewPage
-                anchors.fill: parent
-                visible: appController.viewMode === "overview"
+            // ── Left Expandable File Tree Sidemenu (Alt+F1 3-state) ──────────
+            Rectangle {
+                id: fileTreeSidebar
+                objectName: "fileTreeSidebar"
+                visible: appController.treeVisible
+                Layout.fillHeight: true
+                Layout.preferredWidth: 260
+                Kirigami.Theme.colorSet: Kirigami.Theme.Window
+                Kirigami.Theme.inherit: false
+                color: Kirigami.Theme.backgroundColor
+
+                border.width: appController.treeFocused ? 2 : 0
+                border.color: Kirigami.Theme.highlightColor
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    spacing: 0
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: 34
+                        color: appController.treeFocused
+                               ? Qt.tint(Kirigami.Theme.alternateBackgroundColor, Qt.alpha(Kirigami.Theme.highlightColor, 0.18))
+                               : Kirigami.Theme.alternateBackgroundColor
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: Kirigami.Units.mediumSpacing
+                            anchors.rightMargin: Kirigami.Units.smallSpacing
+                            spacing: Kirigami.Units.smallSpacing
+
+                            Kirigami.Icon {
+                                source: "view-sidetree"
+                                Layout.preferredWidth: Kirigami.Units.iconSizes.small
+                                Layout.preferredHeight: Kirigami.Units.iconSizes.small
+                            }
+
+                            QQC2.Label {
+                                text: appController.treeFocused ? "Folders (Focused)" : "Folders"
+                                font.bold: true
+                                color: appController.treeFocused ? Kirigami.Theme.highlightColor : Kirigami.Theme.textColor
+                                Layout.fillWidth: true
+                            }
+
+                            QQC2.Label {
+                                text: "Alt+F1"
+                                font.family: "monospace"
+                                font.pointSize: Kirigami.Theme.smallFont.pointSize
+                                color: Kirigami.Theme.disabledTextColor
+                            }
+
+                            QQC2.ToolButton {
+                                focusPolicy: Qt.NoFocus
+                                implicitWidth: 24
+                                implicitHeight: 24
+                                icon.name: "window-close"
+                                onClicked: appController.setTreeVisible(false)
+                            }
+                        }
+                    }
+
+                    Kirigami.Separator { Layout.fillWidth: true }
+
+                    ListView {
+                        id: treeListView
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        boundsBehavior: Flickable.StopAtBounds
+                        model: appController.treeModel
+                        currentIndex: appController.treeCurrentIndex
+
+                        QQC2.ScrollBar.vertical: QQC2.ScrollBar {
+                            policy: QQC2.ScrollBar.AsNeeded
+                        }
+
+                        Connections {
+                            target: appController
+                            function onTreeStateChanged() {
+                                if (appController.treeCurrentIndex >= 0 && appController.treeCurrentIndex < treeListView.count) {
+                                    treeListView.positionViewAtIndex(appController.treeCurrentIndex, ListView.Contain)
+                                }
+                            }
+                        }
+
+                        delegate: Rectangle {
+                            id: treeRowDelegate
+                            required property int index
+                            required property string name
+                            required property string path
+                            required property string relPath
+                            required property int depth
+                            required property bool hasChildren
+                            required property bool isExpanded
+                            required property int photoCount
+                            required property bool inMainPane
+
+                            readonly property bool isCurrent: index === appController.treeCurrentIndex
+
+                            width: treeListView.width
+                            height: 30
+                            color: isCurrent
+                                   ? Qt.alpha(Kirigami.Theme.highlightColor, appController.treeFocused ? 0.30 : 0.14)
+                                   : (treeRowMouse.containsMouse
+                                      ? Qt.alpha(Kirigami.Theme.highlightColor, 0.08)
+                                      : "transparent")
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 6 + treeRowDelegate.depth * 14
+                                anchors.rightMargin: 8
+                                spacing: 4
+
+                                Item {
+                                    Layout.preferredWidth: 18
+                                    Layout.preferredHeight: 18
+
+                                    Kirigami.Icon {
+                                        anchors.fill: parent
+                                        visible: treeRowDelegate.hasChildren
+                                        source: treeRowDelegate.isExpanded ? "go-down" : "go-next"
+                                    }
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        enabled: treeRowDelegate.hasChildren
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            appController.setTreeFocused(true)
+                                            const r = treeRowDelegate.index
+                                            Qt.callLater(function() {
+                                                appController.treeToggleExpand(r)
+                                            })
+                                        }
+                                    }
+                                }
+
+                                Kirigami.Icon {
+                                    source: treeRowDelegate.depth === 0 ? "folder-pictures" : "folder"
+                                    opacity: treeRowDelegate.inMainPane ? 1.0 : 0.55
+                                    Layout.preferredWidth: 16
+                                    Layout.preferredHeight: 16
+                                }
+
+                                QQC2.Label {
+                                    text: treeRowDelegate.name
+                                    elide: Text.ElideRight
+                                    font.bold: treeRowDelegate.isCurrent || treeRowDelegate.depth === 0
+                                    color: treeRowDelegate.inMainPane
+                                           ? Kirigami.Theme.textColor
+                                           : Kirigami.Theme.disabledTextColor
+                                    Layout.fillWidth: true
+                                }
+
+                                QQC2.Label {
+                                    visible: treeRowDelegate.photoCount > 0
+                                    text: treeRowDelegate.photoCount
+                                    font.family: "monospace"
+                                    font.pointSize: Kirigami.Theme.smallFont.pointSize
+                                    color: Kirigami.Theme.disabledTextColor
+                                }
+                            }
+
+                            MouseArea {
+                                id: treeRowMouse
+                                anchors.fill: parent
+                                anchors.leftMargin: 24 + treeRowDelegate.depth * 14
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    appController.setTreeFocused(true)
+                                    const r = treeRowDelegate.index
+                                    Qt.callLater(function() {
+                                        appController.treeActivateRow(r)
+                                    })
+                                }
+                                onDoubleClicked: {
+                                    const r = treeRowDelegate.index
+                                    Qt.callLater(function() {
+                                        appController.treeActivateRow(r)
+                                        appController.setTreeFocused(false)
+                                    })
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
-            PhotoViewerPage {
-                id: viewerPage
-                anchors.fill: parent
-                visible: appController.viewMode === "viewer"
+            Kirigami.Separator {
+                visible: appController.treeVisible
+                Layout.fillHeight: true
+            }
+
+            // ── Right Main Pane: Overview + Pixel-Exact Viewer ───────────────
+            Item {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+
+                OverviewPage {
+                    id: overviewPage
+                    anchors.fill: parent
+                    visible: appController.viewMode === "overview"
+                }
+
+                PhotoViewerPage {
+                    id: viewerPage
+                    anchors.fill: parent
+                    visible: appController.viewMode === "viewer"
+                }
             }
         }
 
@@ -523,9 +818,14 @@ Kirigami.ApplicationWindow {
                 spacing: Kirigami.Units.largeSpacing
 
                 QQC2.Label {
-                    text: appController.totalPhotos > 0
-                          ? (appController.currentIndex + 1) + " / " + appController.totalPhotos
-                          : "0 photos"
+                    text: {
+                        let pos = appController.totalPhotos > 0
+                                  ? (appController.currentIndex + 1) + " / " + appController.totalPhotos
+                                  : "0 photos"
+                        if (appController.selectedCount > 1)
+                            return pos + " (" + appController.selectedCount + " selected)"
+                        return pos
+                    }
                     font.family: "monospace"
                     font.bold: true
                     color: Kirigami.Theme.highlightColor
@@ -538,6 +838,8 @@ Kirigami.ApplicationWindow {
                     font.pointSize: Kirigami.Theme.smallFont.pointSize
                     color: Kirigami.Theme.textColor
                     text: {
+                        if (appController.cursorFolderPath.length > 0 && appController.cursorPhotoIndex < 0)
+                            return appController.cursorFolderPath + "  (folder)"
                         if (appController.currentIndex < 0)
                             return appController.rootPath
                         let rel = appController.currentRelFolder === "."
@@ -558,7 +860,7 @@ Kirigami.ApplicationWindow {
                     color: Kirigami.Theme.disabledTextColor
                     elide: Text.ElideRight
                     text: appController.viewMode === "overview"
-                          ? "Arrows: Navigate • Enter: View • Alt+Up: Parent"
+                          ? "Alt+F1: Tree • Alt+': Fold • Ctrl+Space/Shift+Arrows: Select"
                           : "Left/Right: Prev/Next (Zoom Kept) • 1/2/8/0/Wheel: Zoom • Esc: Overview"
                 }
             }

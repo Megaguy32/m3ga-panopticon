@@ -8,6 +8,8 @@ Item {
     objectName: "photoViewerPage"
     clip: true
 
+    readonly property bool contextMenuOpen: viewerContextMenu.visible
+
     property string hoveredPixelInfo: ""
     property string hoveredHexSwatch: ""
 
@@ -24,7 +26,6 @@ Item {
         return Math.min(vw / nativeWidth, vh / nativeHeight)
     }
 
-    // Persistent across Left/Right photo navigation!
     readonly property real effectiveScale: appController.zoomMode === "explicit"
                                            ? appController.zoomFactor
                                            : fitScale
@@ -122,13 +123,66 @@ Item {
                            : "(" + px + ", " + py + ")"
     }
 
-    // Gwenview-style neutral dark studio backdrop
+    QQC2.Menu {
+        id: viewerContextMenu
+        QQC2.MenuItem {
+            text: "Copy Image (Ctrl+C)"
+            icon.name: "image-x-generic"
+            onTriggered: appController.copyImage()
+        }
+        QQC2.MenuItem {
+            text: "Copy File"
+            icon.name: "edit-copy"
+            onTriggered: appController.copySelectedFiles()
+        }
+        QQC2.MenuItem {
+            text: "Copy File Location (Ctrl+Alt+C)"
+            icon.name: "edit-copy-path"
+            onTriggered: appController.copyFileLocation()
+        }
+        QQC2.MenuItem {
+            text: "Cut (Ctrl+X)"
+            icon.name: "edit-cut"
+            onTriggered: appController.cutSelectedFiles()
+        }
+        QQC2.MenuItem {
+            text: "Paste (Ctrl+V)"
+            icon.name: "edit-paste"
+            enabled: appController.hasClipboardFiles
+            onTriggered: Qt.callLater(function() { appController.pasteFiles() })
+        }
+        QQC2.MenuSeparator {}
+        QQC2.MenuItem {
+            text: "Fit to Window (0)"
+            icon.name: "zoom-fit-best"
+            onTriggered: appController.resetZoomToFit()
+        }
+        QQC2.MenuItem {
+            text: "100% Native Pixels (1)"
+            icon.name: "zoom-original"
+            onTriggered: appController.setExplicitZoom(1.0)
+        }
+        QQC2.MenuItem {
+            text: "200% Locked (2)"
+            onTriggered: appController.setExplicitZoom(2.0)
+        }
+        QQC2.MenuItem {
+            text: "800% Pixel Level (8)"
+            onTriggered: appController.setExplicitZoom(8.0)
+        }
+        QQC2.MenuSeparator {}
+        QQC2.MenuItem {
+            text: "Return to Overview (Esc)"
+            icon.name: "view-grid"
+            onTriggered: Qt.callLater(function() { appController.closeViewer() })
+        }
+    }
+
     Rectangle {
         anchors.fill: parent
         color: "#14161a"
     }
 
-    // Viewport-bounded checkerboard behind transparent images (never exceeds window dimensions!)
     Canvas {
         id: alphaCheckerboard
         anchors.fill: parent
@@ -179,12 +233,6 @@ Item {
         }
     }
 
-    // ── FULL-RESOLUTION PIXEL-EXACT IMAGE ────────────────────────────────────
-    // ONLY loads when viewerRoot.visible is true so Overview mode stays instantaneous!
-    // smooth: false        -> GL_NEAREST / nearest-neighbor sampling ONLY
-    // mipmap: false        -> Zero mipmap downsampling blur
-    // antialiasing: false  -> Zero edge antialiasing
-    // NO sourceSize set    -> Exact 1:1 native pixels uploaded to GPU texture
     Image {
         id: photoImage
         objectName: "viewerPhotoImage"
@@ -207,7 +255,6 @@ Item {
         }
     }
 
-    // Optional 1px crisp pixel-boundary grid when zoomed to pixel level (>= 600%, toggle with G)
     Canvas {
         id: gridOverlay
         anchors.fill: parent
@@ -264,7 +311,7 @@ Item {
         id: panMouse
         anchors.fill: parent
         hoverEnabled: true
-        acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+        acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
         cursorShape: pressed
                      ? Qt.ClosedHandCursor
                      : ((viewerRoot.scaledWidth > viewerRoot.width || viewerRoot.scaledHeight > viewerRoot.height)
@@ -275,12 +322,17 @@ Item {
         property real lastY: 0
 
         onPressed: function(mouse) {
+            appController.setTreeFocused(false)
+            if (mouse.button === Qt.RightButton) {
+                viewerContextMenu.popup()
+                return
+            }
             lastX = mouse.x
             lastY = mouse.y
         }
 
         onPositionChanged: function(mouse) {
-            if (pressed) {
+            if (pressed && (mouse.buttons & (Qt.LeftButton | Qt.MiddleButton))) {
                 let dx = mouse.x - lastX
                 let dy = mouse.y - lastY
                 lastX = mouse.x
@@ -295,7 +347,9 @@ Item {
             viewerRoot.hoveredHexSwatch = ""
         }
 
-        onDoubleClicked: {
+        onDoubleClicked: function(mouse) {
+            if (mouse.button !== Qt.LeftButton)
+                return
             Qt.callLater(function() {
                 appController.closeViewer()
             })
@@ -309,7 +363,6 @@ Item {
         }
     }
 
-    // Kirigami Floating OSD Badge (Persistent Zoom & Pixel Inspector)
     Kirigami.ShadowedRectangle {
         anchors.top: parent.top
         anchors.right: parent.right
