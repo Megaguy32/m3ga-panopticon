@@ -4,51 +4,53 @@ A fast, memory-safe Linux photo overview and pixel-exact image viewer written in
 
 ## Key Features
 
-- **Native KDE Kirigami Interface**: Built with `Kirigami.ApplicationWindow`, `Kirigami.GlobalDrawer`, `Kirigami.Page`, `Kirigami.ActionToolBar` actions, `Kirigami.Chip` subfolder badges, `Kirigami.SearchField`, `Kirigami.ShadowedRectangle` cards, `Kirigami.AboutPage`, and native `org.kde.desktop` Breeze theme colors (automatically matching Breeze Light & Breeze Dark).
-- **Recursive `ls -R` Folder Overview**: Displays the current directory (`.:`) and recursively all child directories (`./child:`, `./child/nested:`) as clear section headers followed by virtualized N-column photo grids.
-- **Full 2D Keyboard Navigation**:
-  - **Overview**: `Up`, `Down`, `Left`, `Right`, `PageUp`, `PageDown`, `Home`, `End` navigate photos across rows and across subfolder section headers (preserving your preferred column across partial rows).
-  - **Open / Close Photo**: Press `Enter` (or `Space` / double-click) on a photo to open it; press `Esc`, `Enter`, or `Backspace` to return to the overview at the photo you navigated to.
-  - **Directory Navigation**: `Alt+Up` ascends to the parent directory (`..`), `Alt+Down` (or clicking any `./subfolder:` header or folder chip) scopes into a child directory, `Alt+Left` / `Alt+Right` traverse folder history, `Ctrl+L` edits the location path, and `Ctrl+F` filters photos.
-- **Persistent Zoom Across Photos**: Zooming to `200%`, `800%`, or any custom scale locks that exact zoom percentage and normalized pan offset across `Left` / `Right` photo transitions—never resetting back to fit unless you press `0` or `F`.
-- **Strict Pixel-Exact Nearest-Neighbor Rendering**: Every thumbnail and full-resolution image uses `Qt::FastTransformation` / `GL_NEAREST` (`smooth: false`, `mipmap: false`, `antialiasing: false`) with zero blurring, filtering, or antialiasing, zooming cleanly up to **12,800% (128× per pixel)** with an optional 1px pixel-boundary grid (`G`) and live `(x, y) #RRGGBB` pixel color swatch.
-- **Wide Format Support via KDE `kimageformats`**: Supports PNG, JPEG, WebP, AVIF, HEIF/HEIC, JPEG XL (`.jxl`), GIF, TIFF, BMP, QOI, SVG, PSD, Krita (`.kra`), GIMP (`.xcf`), OpenEXR, HDR, and camera RAW files.
+- **Native KDE Kirigami Interface**: `Kirigami.ApplicationWindow`, `Kirigami.GlobalDrawer`, `Kirigami.Page` + `Kirigami.ActionToolBar`, Dolphin-style clickable breadcrumbs, `Kirigami.SearchField` (`Ctrl+F`), `Kirigami.Chip` subfolder badges, `Kirigami.ShadowedRectangle` cards, `Kirigami.InlineMessage` undo banner, and native Breeze Light/Dark theming.
+- **Recursive `ls -R` Overview with Selectable & Collapsible Folders**:
+  - Displays the current directory (`.:`) and recursively all child directories (`./child:`, `./child/nested:`) as clear section headers followed by virtualized N-column photo grids.
+  - Both **photos and folders** are selectable, and folders can be collapsed/expanded via the chevron button or **`Alt+'`**.
+- **Expandable Left File Tree Sidebar (`Alt+F1`)**:
+  - 3-state shortcut: **Hidden → Show & Focus**, **Shown & Unfocused → Focus**, **Shown & Focused → Hide**.
+  - Navigate folders with `Up`/`Down`/`Left`/`Right`; `Enter` / click / double-click shifts the main viewport directly to that section if visible, or opens that folder as root if not visible in the main pane.
+- **Minimap Scrollbar**:
+  - Interactive minimap on the right edge showing all `ls -R` folder sections, photo rows, selected items, cursor position, draggable viewport lens, and hover section tooltip.
+- **Gwenview-Style Multi-Selection & Undoable Clear Banner**:
+  - Corner `+` / `−` toggle button on every photo card and folder header.
+  - `Ctrl+Space` toggles selection, `Ctrl+Arrows` moves cursor without changing selection, `Shift+Arrows` drags range selection, and plain `Arrows` clears selection and moves cursor.
+  - Clearing a multi-selection (`≥2` items) displays a `Kirigami.InlineMessage` banner with **Restore (`Ctrl+Shift+Z` / `Alt+Z`)** and **Don't show again** (re-enableable anytime in **Settings (`Ctrl+,`)**).
+- **Clipboard & File Operations (Right-Click Context Menu & Shortcuts)**:
+  - **Copy Image (`Ctrl+Shift+C` / `Ctrl+C` in Viewer)**, **Copy File(s) (`Ctrl+C`)**, **Copy File Location (`Ctrl+Alt+C`)**, **Cut (`Ctrl+X`)**, and **Paste (`Ctrl+V`)** (Dolphin-compatible `application/x-kde-cutselection` + `QUrl` MIME data).
+  - Pasting goes into the folder you're currently under; if multiple folders are selected (or selection spans multiple folders), a **Choose Paste Destination** dialog pops up.
+- **Persistent Pixel-Exact Zoom (Zero Blur)**:
+  - Zooming to `200%`, `800%`, `1600%`, etc. stays locked across `Left`/`Right` photo navigation (until `0` or `F` resets to Fit).
+  - Strict nearest-neighbor rendering (`Qt::FastTransformation`, `smooth: false`, `mipmap: false`, `antialiasing: false`) with optional 1px pixel grid (`G`) and live `(x, y) #RRGGBB` pixel color swatch.
 
 ## Building & Running
 
 ```bash
-# Build native release binary
 cargo build --release
-
-# Run (opens ~/Pictures or current directory)
-./target/release/photos-overview
-# or via launcher wrapper:
-./photos-overview
-
-# Open a specific folder recursively
-./photos-overview /path/to/photos
-
-# Open a specific image directly in viewer mode at 200% persistent zoom
+./photos-overview [PATH]
 ./photos-overview --zoom 200 /path/to/photos/sprite.png
+./target/release/photos-overview --self-test
 ```
 
 ## Keyboard Shortcuts
 
 | Context | Key | Action |
 |---|---|---|
-| **Both** | `Alt+Up` | Go up to parent directory (`..`) |
-| **Both** | `Alt+Down` | Scope into selected photo's subfolder |
-| **Both** | `Alt+Left` / `Alt+Right` | Directory history Back / Forward |
-| **Both** | `Ctrl+O` / `Ctrl+L` / `Ctrl+F` | Open folder dialog / Edit location path / Filter |
-| **Both** | `F11` / `F5` / `Q` | Fullscreen / Refresh / Quit |
-| **Overview** | `Up` / `Down` / `Left` / `Right` | 2D grid navigation across rows & subfolder sections |
-| **Overview** | `Enter` / `Space` | Open selected photo in viewer |
-| **Overview** | `+` / `−` / `Ctrl+Wheel` | Resize overview thumbnails |
-| **Overview** | `R` / `E` | Toggle recursive `ls -R` scan / Show empty folders |
+| **Global** | `Alt+F1` | File Tree Sidebar 3-state toggle (Hidden → Show+Focus → Hide) |
+| **Global** | `Alt+Up` / `Alt+Down` | Parent directory (`..`) / Scope into current subfolder |
+| **Global** | `Alt+Left` / `Alt+Right` | Folder history Back / Forward |
+| **Global** | `Ctrl+O` / `Ctrl+L` / `Ctrl+F` / `Ctrl+,` | Open folder / Edit path / Filter / Settings |
+| **Global** | `F11` / `F5` / `Q` | Fullscreen / Refresh / Quit |
+| **File Tree** | `Up`/`Down` / `Left`/`Right` / `Enter` / `Esc` | Navigate folders / Collapse & Expand / Jump or Open / Unfocus |
+| **Overview** | `Up`/`Down`/`Left`/`Right` | Clear selection (with undo banner) & move cursor |
+| **Overview** | `Ctrl+Arrows` / `Ctrl+Space` | Move cursor without selecting / Toggle selection |
+| **Overview** | `Shift+Arrows` | Drag contiguous multi-selection |
+| **Overview** | `Ctrl+Shift+Z` or `Alt+Z` | Restore cleared multi-selection |
+| **Overview** | `Alt+'` | Collapse / Expand current or selected folders |
+| **Overview** | `Ctrl+C` / `Ctrl+Shift+C` / `Ctrl+Alt+C` | Copy files / Copy image pixels / Copy file location |
+| **Overview** | `Ctrl+X` / `Ctrl+V` | Cut / Paste into current or chosen folder |
+| **Overview** | `Enter` / `R` / `E` / `+`/`−` | Open photo/folder / Toggle `ls -R` / Empty dirs / Thumb size |
 | **Viewer** | `Left` / `Right` | Previous / Next photo (**keeps exact zoom & pan!**) |
-| **Viewer** | `+` / `−` / `Mouse Wheel` | Zoom in / out (persists across photos) |
-| **Viewer** | `1` / `2` / `3` / `4` / `8` / `9` | Set persistent `100%` / `200%` / `300%` / `400%` / `800%` / `1600%` zoom |
-| **Viewer** | `0` or `F` | Reset to Fit-to-Window mode |
-| **Viewer** | `W`/`A`/`S`/`D` or `Up`/`Down` or `Shift+Left`/`Right` or Drag | Pan around zoomed image |
-| **Viewer** | `G` | Toggle 1px pixel-boundary grid (at ≥600% zoom) |
-| **Viewer** | `Esc` / `Enter` / `Backspace` | Return to recursive overview |
+| **Viewer** | `+`/`−`/Wheel / `1`/`2`/`3`/`4`/`8`/`9` / `0`/`F` | Persistent pixel-exact zoom / Fit to window |
+| **Viewer** | `W`/`A`/`S`/`D` / Drag / `G` / `Esc` | Pan / Toggle 1px pixel grid / Return to Overview |
