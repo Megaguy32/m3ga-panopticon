@@ -4,7 +4,7 @@ use std::ffi::c_void;
 use std::slice;
 use std::str;
 
-use crate::core::{format_bytes, AppCore, ModelRow, ViewMode, ZoomMode};
+use crate::core::{format_bytes, AppCore, CursorTarget, ModelRow, NavMode, ViewMode, ZoomMode};
 use crate::PendingInitConfig;
 
 pub type WriteStrFn = extern "C" fn(ctx: *mut c_void, ptr: *const u8, len: usize);
@@ -23,10 +23,22 @@ unsafe fn slice_to_str<'a>(ptr: *const u8, len: usize) -> &'a str {
     str::from_utf8(bytes).unwrap_or("")
 }
 
+#[inline]
+fn nav_mode_from_int(mode: i32) -> NavMode {
+    match mode {
+        1 => NavMode::Ctrl,
+        2 => NavMode::Shift,
+        _ => NavMode::Normal,
+    }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn rust_core_add_ext(cfg_ptr: *mut c_void, ptr: *const u8, len: usize) {
     let cfg = unsafe { &mut *(cfg_ptr as *mut PendingInitConfig) };
-    let ext = unsafe { slice_to_str(ptr, len) }.trim().trim_start_matches('.').to_ascii_lowercase();
+    let ext = unsafe { slice_to_str(ptr, len) }
+        .trim()
+        .trim_start_matches('.')
+        .to_ascii_lowercase();
     if !ext.is_empty() {
         cfg.supported_exts.insert(ext);
     }
@@ -34,21 +46,22 @@ pub unsafe extern "C" fn rust_core_add_ext(cfg_ptr: *mut c_void, ptr: *const u8,
 
 #[no_mangle]
 pub unsafe extern "C" fn rust_core_root_path(core: *const AppCore, cb: WriteStrFn, ctx: *mut c_void) {
-    let core = unsafe { &*core };
-    send_str(cb, ctx, &core.root_path);
+    send_str(cb, ctx, &unsafe { &*core }.root_path);
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn rust_core_root_name(core: *const AppCore, cb: WriteStrFn, ctx: *mut c_void) {
-    let core = unsafe { &*core };
-    let name = core.root_name();
+    let name = unsafe { &*core }.root_name();
     send_str(cb, ctx, &name);
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn rust_core_search_query(core: *const AppCore, cb: WriteStrFn, ctx: *mut c_void) {
-    let core = unsafe { &*core };
-    send_str(cb, ctx, &core.search_query);
+pub unsafe extern "C" fn rust_core_search_query(
+    core: *const AppCore,
+    cb: WriteStrFn,
+    ctx: *mut c_void,
+) {
+    send_str(cb, ctx, &unsafe { &*core }.search_query);
 }
 
 #[no_mangle]
@@ -127,6 +140,25 @@ pub unsafe extern "C" fn rust_core_current_index(core: *const AppCore) -> i32 {
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn rust_core_cursor_photo_index(core: *const AppCore) -> i32 {
+    match unsafe { &*core }.cursor {
+        CursorTarget::Photo(idx) => idx as i32,
+        _ => -1,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_cursor_folder_path(
+    core: *const AppCore,
+    cb: WriteStrFn,
+    ctx: *mut c_void,
+) {
+    if let Some(fp) = unsafe { &*core }.focused_folder_path() {
+        send_str(cb, ctx, fp);
+    }
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn rust_core_current_photo_info(
     core: *const AppCore,
     cb: WriteStrFn,
@@ -156,15 +188,80 @@ pub unsafe extern "C" fn rust_core_current_grid_rows(
     out_header_row: *mut i32,
 ) -> bool {
     let core = unsafe { &*core };
-    if let Some(pos) = core.current_grid_pos() {
+    if let Some((list_row, header_row)) = core.current_list_and_header_rows() {
         unsafe {
-            *out_list_row = pos.list_row as i32;
-            *out_header_row = pos.header_row as i32;
+            *out_list_row = list_row as i32;
+            *out_header_row = header_row as i32;
         }
         true
     } else {
         false
     }
+}
+
+// ── Multi-Selection & Undo Banner Queries ────────────────────────────────────
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_selected_count(core: *const AppCore) -> i32 {
+    unsafe { &*core }.total_selected_count() as i32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_is_photo_selected(core: *const AppCore, idx: i32) -> bool {
+    if idx < 0 {
+        return false;
+    }
+    unsafe { &*core }.is_photo_selected(idx as usize)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_is_folder_selected(
+    core: *const AppCore,
+    ptr: *const u8,
+    len: usize,
+) -> bool {
+    let fp = unsafe { slice_to_str(ptr, len) };
+    unsafe { &*core }.is_folder_selected(fp)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_is_folder_collapsed(
+    core: *const AppCore,
+    ptr: *const u8,
+    len: usize,
+) -> bool {
+    let fp = unsafe { slice_to_str(ptr, len) };
+    unsafe { &*core }.is_folder_collapsed(fp)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_cleared_banner_visible(core: *const AppCore) -> bool {
+    unsafe { &*core }.cleared_selection_banner_visible
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_cleared_selection_count(core: *const AppCore) -> i32 {
+    unsafe { &*core }.cleared_selection_count as i32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_show_clear_banner_setting(core: *const AppCore) -> bool {
+    unsafe { &*core }.show_clear_selection_banner
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_set_show_clear_banner_setting(core: *mut AppCore, show: bool) {
+    unsafe { &mut *core }.set_show_clear_selection_banner(show);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_restore_cleared_selection(core: *mut AppCore) -> bool {
+    unsafe { &mut *core }.restore_cleared_selection()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_dismiss_cleared_banner(core: *mut AppCore) {
+    unsafe { &mut *core }.dismiss_cleared_banner();
 }
 
 // ── Zoom & Pan Queries ───────────────────────────────────────────────────────
@@ -194,7 +291,7 @@ pub unsafe extern "C" fn rust_core_show_pixel_grid(core: *const AppCore) -> bool
     unsafe { &*core }.show_pixel_grid
 }
 
-// ── Virtualized Row Model Queries ────────────────────────────────────────────
+// ── Virtualized Overview Row Model Queries ───────────────────────────────────
 
 #[no_mangle]
 pub unsafe extern "C" fn rust_core_row_count(core: *const AppCore) -> i32 {
@@ -222,6 +319,7 @@ pub unsafe extern "C" fn rust_core_row_section_info(
     out_is_root: *mut bool,
     out_sec_index: *mut i32,
     out_child_dir_count: *mut usize,
+    out_is_collapsed: *mut bool,
 ) -> bool {
     let core = unsafe { &*core };
     if row < 0 || (row as usize) >= core.rows.len() {
@@ -242,6 +340,7 @@ pub unsafe extern "C" fn rust_core_row_section_info(
         *out_is_root = sec.is_root;
         *out_sec_index = sec_idx as i32;
         *out_child_dir_count = if is_hdr { sec.child_dirs.len() } else { 0 };
+        *out_is_collapsed = core.collapsed_folders.contains(&sec.folder_path);
     }
     true
 }
@@ -311,17 +410,235 @@ pub unsafe extern "C" fn rust_core_row_photo_at(
     true
 }
 
-// ── Mutating Actions from QML ────────────────────────────────────────────────
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_row_has_selection(core: *const AppCore, row: i32) -> bool {
+    let core = unsafe { &*core };
+    match core.rows.get(row.max(0) as usize) {
+        Some(ModelRow::Header { section_index }) => core
+            .sections
+            .get(*section_index)
+            .map(|s| core.selected_folders.contains(&s.folder_path))
+            .unwrap_or(false),
+        Some(ModelRow::Photos { photo_indices, .. }) => photo_indices
+            .iter()
+            .any(|gidx| core.selected_photos.contains(gidx)),
+        None => false,
+    }
+}
+
+// ── File Tree Model Queries & Navigation ─────────────────────────────────────
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_tree_row_count(core: *const AppCore) -> i32 {
+    unsafe { &*core }.tree_rows.len() as i32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_tree_current_index(core: *const AppCore) -> i32 {
+    unsafe { &*core }.tree_current_index
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_tree_row_info(
+    core: *const AppCore,
+    row: i32,
+    cb: WriteStrFn,
+    name_ctx: *mut c_void,
+    path_ctx: *mut c_void,
+    rel_ctx: *mut c_void,
+    out_depth: *mut i32,
+    out_has_children: *mut bool,
+    out_is_expanded: *mut bool,
+    out_photo_count: *mut i32,
+    out_in_main_pane: *mut bool,
+) -> bool {
+    let core = unsafe { &*core };
+    let Some(tr) = core.tree_rows.get(row.max(0) as usize) else {
+        return false;
+    };
+    send_str(cb, name_ctx, &tr.name);
+    send_str(cb, path_ctx, &tr.path);
+    send_str(cb, rel_ctx, &tr.rel_path);
+    unsafe {
+        *out_depth = tr.depth;
+        *out_has_children = tr.has_children;
+        *out_is_expanded = tr.is_expanded;
+        *out_photo_count = tr.direct_photo_count;
+        *out_in_main_pane = tr.in_main_pane;
+    }
+    true
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_tree_move_up(core: *mut AppCore) -> bool {
+    unsafe { &mut *core }.tree_move_up()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_tree_move_down(core: *mut AppCore) -> bool {
+    unsafe { &mut *core }.tree_move_down()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_tree_select_row(core: *mut AppCore, row: i32) -> bool {
+    unsafe { &mut *core }.tree_select_row(row)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_tree_toggle_expand(core: *mut AppCore, row: i32) -> bool {
+    unsafe { &mut *core }.tree_toggle_expand(row)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_tree_expand_or_enter(core: *mut AppCore) -> bool {
+    unsafe { &mut *core }.tree_expand_or_enter()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_tree_collapse_or_parent(core: *mut AppCore) -> bool {
+    unsafe { &mut *core }.tree_collapse_or_parent()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_tree_activate_row(
+    core: *mut AppCore,
+    row: i32,
+    out_scrolled_row: *mut i32,
+) -> i32 {
+    // Returns: 0 = nothing, 1 = scrolled to existing section, 2 = opened new root folder
+    let (ok, maybe_row) = unsafe { &mut *core }.tree_activate_row(row);
+    if !ok {
+        return 0;
+    }
+    if let Some(hrow) = maybe_row {
+        unsafe { *out_scrolled_row = hrow as i32 };
+        1
+    } else {
+        2
+    }
+}
+
+// ── Clipboard File Path Lists & Paste Execution ──────────────────────────────
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_collect_selected_paths(
+    core: *const AppCore,
+    cb: WriteStrFn,
+    ctx: *mut c_void,
+) {
+    let paths = unsafe { &*core }.selected_file_paths();
+    for p in paths {
+        send_str(cb, ctx, &p);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_collect_paste_candidates(
+    core: *const AppCore,
+    cb: WriteStrFn,
+    ctx: *mut c_void,
+) {
+    let dirs = unsafe { &*core }.paste_destination_candidates();
+    for d in dirs {
+        send_str(cb, ctx, &d);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_paste_into_dir(
+    core: *mut AppCore,
+    src_ptrs: *const *const u8,
+    src_lens: *const usize,
+    src_count: usize,
+    dest_ptr: *const u8,
+    dest_len: usize,
+    is_cut: bool,
+    cb: WriteStrFn,
+    err_ctx: *mut c_void,
+) -> i32 {
+    let mut srcs = Vec::with_capacity(src_count);
+    for i in 0..src_count {
+        let p = unsafe { *src_ptrs.add(i) };
+        let l = unsafe { *src_lens.add(i) };
+        let s = unsafe { slice_to_str(p, l) };
+        if !s.is_empty() {
+            srcs.push(s.to_string());
+        }
+    }
+    let dest = unsafe { slice_to_str(dest_ptr, dest_len) };
+    match unsafe { &mut *core }.paste_into_dir(&srcs, dest, is_cut) {
+        Ok(n) => n as i32,
+        Err(msg) => {
+            send_str(cb, err_ctx, &msg);
+            -1
+        }
+    }
+}
+
+// ── Mutating Navigation, Selection & Collapse Actions ────────────────────────
 
 #[no_mangle]
 pub unsafe extern "C" fn rust_core_select_photo(core: *mut AppCore, idx: i32) -> bool {
-    unsafe { &mut *core }.set_current_index(idx, true)
+    unsafe { &mut *core }.select_photo(idx)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_click_photo(core: *mut AppCore, idx: i32, mode: i32) -> bool {
+    unsafe { &mut *core }.click_photo(idx, nav_mode_from_int(mode))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_click_folder(
+    core: *mut AppCore,
+    ptr: *const u8,
+    len: usize,
+    mode: i32,
+) -> bool {
+    let fp = unsafe { slice_to_str(ptr, len) };
+    unsafe { &mut *core }.click_folder(fp, nav_mode_from_int(mode))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_toggle_photo_selection(core: *mut AppCore, idx: i32) -> bool {
+    unsafe { &mut *core }.toggle_photo_selection(idx)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_toggle_folder_selection(
+    core: *mut AppCore,
+    ptr: *const u8,
+    len: usize,
+) -> bool {
+    let fp = unsafe { slice_to_str(ptr, len) };
+    unsafe { &mut *core }.toggle_folder_selection(fp)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_toggle_cursor_selection(core: *mut AppCore) -> bool {
+    unsafe { &mut *core }.toggle_cursor_selection()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_toggle_folder_collapsed(
+    core: *mut AppCore,
+    ptr: *const u8,
+    len: usize,
+) -> bool {
+    let fp = unsafe { slice_to_str(ptr, len) };
+    unsafe { &mut *core }.toggle_folder_collapsed(fp)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_toggle_collapse_selected_or_current(
+    core: *mut AppCore,
+) -> bool {
+    unsafe { &mut *core }.toggle_collapse_selected_or_current()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn rust_core_open_photo_at(core: *mut AppCore, idx: i32) -> bool {
     let core = unsafe { &mut *core };
-    core.set_current_index(idx, true);
+    core.select_photo(idx);
     if core.current_index >= 0 && core.view_mode != ViewMode::Viewer {
         core.view_mode = ViewMode::Viewer;
         true
@@ -332,13 +649,7 @@ pub unsafe extern "C" fn rust_core_open_photo_at(core: *mut AppCore, idx: i32) -
 
 #[no_mangle]
 pub unsafe extern "C" fn rust_core_open_selected_photo(core: *mut AppCore) -> bool {
-    let core = unsafe { &mut *core };
-    if core.current_index >= 0 && core.view_mode != ViewMode::Viewer {
-        core.view_mode = ViewMode::Viewer;
-        true
-    } else {
-        false
-    }
+    unsafe { &mut *core }.activate_cursor()
 }
 
 #[no_mangle]
@@ -353,38 +664,42 @@ pub unsafe extern "C" fn rust_core_close_viewer(core: *mut AppCore) -> bool {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn rust_core_move_left(core: *mut AppCore) -> bool {
-    unsafe { &mut *core }.move_left()
+pub unsafe extern "C" fn rust_core_move_left_mode(core: *mut AppCore, mode: i32) -> bool {
+    unsafe { &mut *core }.move_left_with_mode(nav_mode_from_int(mode))
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn rust_core_move_right(core: *mut AppCore) -> bool {
-    unsafe { &mut *core }.move_right()
+pub unsafe extern "C" fn rust_core_move_right_mode(core: *mut AppCore, mode: i32) -> bool {
+    unsafe { &mut *core }.move_right_with_mode(nav_mode_from_int(mode))
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn rust_core_move_up(core: *mut AppCore) -> bool {
-    unsafe { &mut *core }.move_up()
+pub unsafe extern "C" fn rust_core_move_up_mode(core: *mut AppCore, mode: i32) -> bool {
+    unsafe { &mut *core }.move_up_with_mode(nav_mode_from_int(mode))
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn rust_core_move_down(core: *mut AppCore) -> bool {
-    unsafe { &mut *core }.move_down()
+pub unsafe extern "C" fn rust_core_move_down_mode(core: *mut AppCore, mode: i32) -> bool {
+    unsafe { &mut *core }.move_down_with_mode(nav_mode_from_int(mode))
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn rust_core_jump_rows(core: *mut AppCore, delta: isize) -> bool {
-    unsafe { &mut *core }.jump_rows(delta)
+pub unsafe extern "C" fn rust_core_jump_rows_mode(
+    core: *mut AppCore,
+    delta: isize,
+    mode: i32,
+) -> bool {
+    unsafe { &mut *core }.jump_rows_with_mode(delta, nav_mode_from_int(mode))
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn rust_core_move_home(core: *mut AppCore) -> bool {
-    unsafe { &mut *core }.move_home()
+pub unsafe extern "C" fn rust_core_move_home_mode(core: *mut AppCore, mode: i32) -> bool {
+    unsafe { &mut *core }.move_home_with_mode(nav_mode_from_int(mode))
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn rust_core_move_end(core: *mut AppCore) -> bool {
-    unsafe { &mut *core }.move_end()
+pub unsafe extern "C" fn rust_core_move_end_mode(core: *mut AppCore, mode: i32) -> bool {
+    unsafe { &mut *core }.move_end_with_mode(nav_mode_from_int(mode))
 }
 
 #[no_mangle]
