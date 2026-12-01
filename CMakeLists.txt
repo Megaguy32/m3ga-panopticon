@@ -11,7 +11,7 @@ include(KDEInstallDirs)
 include(KDECMakeSettings)
 include(ECMQmlModule)
 
-set(QT_COMPONENTS Core Gui Widgets Qml Quick QuickControls2 QmlImportScanner)
+set(QT_COMPONENTS Core Gui Widgets Qml Quick QuickControls2 QmlImportScanner GuiPrivate QuickPrivate)
 find_package(Qt6 6.8 REQUIRED COMPONENTS ${QT_COMPONENTS})
 find_package(KF6 6.0 REQUIRED COMPONENTS
     Config CoreAddons IconThemes XmlGui KIO Completion WidgetsAddons JobWidgets)
@@ -66,6 +66,7 @@ ecm_target_qml_sources(m3ga-panopticon SOURCES
 target_link_libraries(m3ga-panopticon PRIVATE
     panopticon_core
     Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::QuickControls2
+    Qt6::GuiPrivate Qt6::QuickPrivate
     KF6::ConfigCore KF6::ConfigGui KF6::CoreAddons KF6::IconThemes KF6::XmlGui
     KF6::KIOCore KF6::KIOGui KF6::KIOWidgets KF6::KIOFileWidgets
     KF6::Completion KF6::WidgetsAddons KF6::JobWidgets)

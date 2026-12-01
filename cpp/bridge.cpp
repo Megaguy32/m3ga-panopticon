@@ -1,4 +1,5 @@
 #include "bridge.h"
+#include "bc7.h"
 #include "memorypressure.h"
 #include "priority.h"
 #include "profile.h"
@@ -29,6 +30,9 @@
 #include <QRunnable>
 #include <QThread>
 #include <QThreadPool>
+#include <private/qsgcompressedtexture_p.h>
+#include <private/qtexturefiledata_p.h>
+#include <rhi/qrhi.h>
 #include <unistd.h>
 #include <QPainter>
 #include <QDir>
@@ -115,16 +119,27 @@ struct CoreGuard {
 // Thumbnails stay decoded for the whole session. Nothing is evicted for leaving the
 // view, or for a size limit: only when the machine is short of memory (see
 // memorypressure.h) is the least recently used half let go.
+// A cached thumbnail: GPU-compressed (BC7, a quarter of the memory, sampled by the GPU
+// as it is) when it can be, plain pixels otherwise
+struct Thumb {
+    QImage image;
+    QByteArray bc7;
+    QSize size;
+
+    qsizetype bytes() const { return bc7.isEmpty() ? image.sizeInBytes() : bc7.size(); }
+    QImage toImage() const { return bc7.isEmpty() ? image : bc7::decode(bc7, size); }
+};
+
 struct ThumbLruCache {
     using Key = QPair<QString, int>;
-    using ListIt = std::list<std::pair<Key, QImage>>::iterator;
+    using ListIt = std::list<std::pair<Key, Thumb>>::iterator;
 
     QMutex mutex;
     qsizetype bytes = 0;
-    std::list<std::pair<Key, QImage>> items;
+    std::list<std::pair<Key, Thumb>> items;
     QHash<Key, ListIt> lookup;
 
-    bool tryGet(const Key &key, QImage *out) {
+    bool tryGet(const Key &key, Thumb *out) {
         QMutexLocker lock(&mutex);
         auto it = lookup.find(key);
         if (it == lookup.end()) {
@@ -135,18 +150,18 @@ struct ThumbLruCache {
         return true;
     }
 
-    void insert(const Key &key, const QImage &img) {
+    void insert(const Key &key, const Thumb &img) {
         QMutexLocker lock(&mutex);
         auto it = lookup.find(key);
         if (it != lookup.end()) {
-            bytes += img.sizeInBytes() - it.value()->second.sizeInBytes();
+            bytes += img.bytes() - it.value()->second.bytes();
             it.value()->second = img;
             items.splice(items.begin(), items, it.value());
             return;
         }
         items.emplace_front(key, img);
         lookup.insert(key, items.begin());
-        bytes += img.sizeInBytes();
+        bytes += img.bytes();
         if (memory::low()) {
             trimLocked();
         }
@@ -157,7 +172,7 @@ struct ThumbLruCache {
         const qsizetype keep = bytes / 2;
         while (bytes > keep && items.size() > 1) {
             auto last = std::prev(items.end());
-            bytes -= last->second.sizeInBytes();
+            bytes -= last->second.bytes();
             lookup.remove(last->first);
             items.pop_back();
         }
@@ -173,7 +188,7 @@ struct ThumbLruCache {
         QMutexLocker lock(&mutex);
         for (const auto &item : items) {
             if (item.first.first == path) {
-                return item.second;
+                return item.second.toImage();
             }
         }
         return {};
@@ -208,6 +223,57 @@ QImage decode_thumbnail(const QString &filePath, int maxDim) {
     return decoded;
 }
 
+// Compresses what was reduced to thumbnail size (a picture smaller than the thumbnail is
+// left alone: the view enlarges those pixel-exactly) and has no transparency
+static Thumb make_thumb(const QImage &img, int maxDim) {
+    Thumb t;
+    const bool reduced = std::max(img.width(), img.height()) >= maxDim - 1 && maxDim >= 128;
+    if (!reduced || qEnvironmentVariableIntValue("PANOPTICON_NO_COMPRESSED_THUMBS") > 0) {
+        t.image = img;
+        return t;
+    }
+    // A few pixels either way, to whole 4x4 blocks
+    const QImage fitted = (img.width() % 4 || img.height() % 4)
+        ? img.scaled(bc7::roundTo4(img.width()), bc7::roundTo4(img.height()), Qt::IgnoreAspectRatio,
+                     Qt::SmoothTransformation)
+        : img;
+    if (!bc7::suitable(fitted)) {
+        t.image = img;
+        return t;
+    }
+    t.bc7 = bc7::encode(fitted);
+    t.size = fitted.size();
+    return t;
+}
+
+// BC7 blocks as a texture; on a GPU without BC7 they are unpacked to plain pixels
+class Bc7TextureFactory : public QSGCompressedTextureFactory {
+public:
+    Bc7TextureFactory(const QByteArray &blocks, QSize size) : QSGCompressedTextureFactory(describe(blocks, size)) {}
+
+    QSGTexture *createTexture(QQuickWindow *window) const override {
+        auto *rhi = static_cast<QRhi *>(window->rendererInterface()->getResource(window, QSGRendererInterface::RhiResource));
+        if (rhi && !rhi->isTextureFormatSupported(QRhiTexture::BC7)) {
+            return window->createTextureFromImage(bc7::decode(m_textureData.data(), m_textureData.size()));
+        }
+        return QSGCompressedTextureFactory::createTexture(window);
+    }
+
+private:
+    static QTextureFileData describe(const QByteArray &blocks, QSize size) {
+        QTextureFileData d;
+        d.setSize(size);
+        d.setGLInternalFormat(0x8E8C); // GL_COMPRESSED_RGBA_BPTC_UNORM
+        d.setGLBaseInternalFormat(0x1908); // GL_RGBA
+        d.setData(blocks);
+        d.setNumLevels(1);
+        d.setDataOffset(0);
+        d.setDataLength(int(blocks.size()));
+        d.setLogName("thumbnail");
+        return d;
+    }
+};
+
 class ThumbResponse : public QQuickImageResponse, public QRunnable {
 public:
     ThumbResponse(std::shared_ptr<ThumbLruCache> cache, QString path, int maxDim)
@@ -218,9 +284,9 @@ public:
     void run() override {
         priority::giveWay(priority::Decoding);
         PANO_PROFILE("thumbnail: read + decode");
-        if (!m_cancelled.load() && !m_cache->tryGet({m_path, m_maxDim}, &m_image)) {
-            m_image = decode_thumbnail(m_path, m_maxDim);
-            m_cache->insert({m_path, m_maxDim}, m_image);
+        if (!m_cancelled.load() && !m_cache->tryGet({m_path, m_maxDim}, &m_thumb)) {
+            m_thumb = make_thumb(decode_thumbnail(m_path, m_maxDim), m_maxDim);
+            m_cache->insert({m_path, m_maxDim}, m_thumb);
         }
         emit finished();
     }
@@ -228,14 +294,17 @@ public:
     void cancel() override { m_cancelled.store(true); }
 
     QQuickTextureFactory *textureFactory() const override {
-        return QQuickTextureFactory::textureFactoryForImage(m_image);
+        if (!m_thumb.bc7.isEmpty()) {
+            return new Bc7TextureFactory(m_thumb.bc7, m_thumb.size);
+        }
+        return QQuickTextureFactory::textureFactoryForImage(m_thumb.image);
     }
 
 private:
     std::shared_ptr<ThumbLruCache> m_cache;
     QString m_path;
     int m_maxDim;
-    QImage m_image;
+    Thumb m_thumb;
     std::atomic<bool> m_cancelled{false};
 };
 
