@@ -13,6 +13,7 @@
 #include <cmath>
 
 #include "bridge.h"
+#include "photos_overview/src/grid.cxxqt.h"
 
 namespace {
 
@@ -80,19 +81,13 @@ void PhotoGrid::setController(QObject *object) {
     }
     if (m_ctrl) {
         disconnect(m_ctrl, nullptr, this, nullptr);
-        disconnect(m_ctrl->rowModel(), nullptr, this, nullptr);
     }
     m_ctrl = ctrl;
     emit controllerChanged();
     if (!ctrl) {
         return;
     }
-    auto *model = qobject_cast<QAbstractItemModel *>(ctrl->rowModel());
-    connect(model, &QAbstractItemModel::rowsInserted, this, &PhotoGrid::reloadLater);
-    connect(model, &QAbstractItemModel::rowsRemoved, this, &PhotoGrid::reloadLater);
-    connect(model, &QAbstractItemModel::dataChanged, this, &PhotoGrid::reloadLater);
-    connect(model, &QAbstractItemModel::modelReset, this, &PhotoGrid::reloadLater);
-    connect(model, &QAbstractItemModel::layoutChanged, this, &PhotoGrid::reloadLater);
+    connect(ctrl, &BridgeController::sectionsChanged, this, &PhotoGrid::reloadLater);
 
     connect(ctrl, &BridgeController::selectionChanged, this, [this] {
         refreshStates();
@@ -100,14 +95,14 @@ void PhotoGrid::setController(QObject *object) {
     });
     connect(ctrl, &BridgeController::minimapChanged, this, &PhotoGrid::selectionStateChanged);
     connect(ctrl, &BridgeController::ensureVisibleRequested, this, [this] { showCursor(); });
-    connect(ctrl, &BridgeController::scrollToRowAtTopRequested, this, [this, model](int row) {
+    connect(ctrl, &BridgeController::scrollToRowAtTopRequested, this, [this](int row) {
         if (m_stale && !resizing()) {
             reload();
         }
         if (m_needLayout) {
             layout();
         }
-        const QString path = model->data(model->index(row, 0), OverviewRowModel::FolderPathRole).toString();
+        const QString path = QString::fromStdString(std::string(grid_row_folder(*m_ctrl->core(), row)));
         const QRectF area = sectionRect(path);
         if (!area.isNull()) {
             smoothTo(area.y());
@@ -331,33 +326,29 @@ void PhotoGrid::reload() {
     if (!m_pendingAnchor.valid) {
         m_pendingAnchor = currentAnchor();
     }
-    auto *model = qobject_cast<QAbstractItemModel *>(m_ctrl->rowModel());
+    auto text = [](const rust::String &value) { return QString::fromUtf8(value.data(), qsizetype(value.size())); };
     QVector<Section> next;
-    const int rows = model->rowCount();
-    for (int row = 0; row < rows; ++row) {
-        const QModelIndex at = model->index(row, 0);
-        if (model->data(at, OverviewRowModel::RowTypeRole).toString() == QStringLiteral("header")) {
-            Section s;
-            s.heading = model->data(at, OverviewRowModel::HeadingRole).toString();
-            s.folderPath = model->data(at, OverviewRowModel::FolderPathRole).toString();
-            s.directCount = model->data(at, OverviewRowModel::DirectCountRole).toInt();
-            s.isRoot = model->data(at, OverviewRowModel::IsRootRole).toBool();
-            s.childDirs = model->data(at, OverviewRowModel::ChildDirsRole).toList();
-            s.sectionIndex = model->data(at, OverviewRowModel::SectionIndexRole).toInt();
-            s.collapsed = model->data(at, OverviewRowModel::IsCollapsedRole).toBool();
-            s.loading = model->data(at, OverviewRowModel::IsLoadingRole).toBool();
-            s.flattened = model->data(at, OverviewRowModel::IsFlattenedRole).toBool();
-            next.append(std::move(s));
-        } else if (!next.isEmpty()) {
-            const QVariantList photos = model->data(at, OverviewRowModel::PhotosRole).toList();
-            for (const QVariant &value : photos) {
-                const QVariantMap p = value.toMap();
-                next.last().photos.append({p.value(QStringLiteral("globalIndex")).toInt(),
-                                           p.value(QStringLiteral("fileName")).toString(),
-                                           p.value(QStringLiteral("filePath")).toString(),
-                                           p.value(QStringLiteral("thumbUrl")).toString()});
-            }
+    const rust::Vec<GridSection> sections = grid_sections(*m_ctrl->core());
+    next.reserve(qsizetype(sections.size()));
+    for (const GridSection &g : sections) {
+        Section s;
+        s.heading = text(g.heading);
+        s.folderPath = text(g.folder_path);
+        s.directCount = g.direct_count;
+        s.isRoot = g.is_root;
+        s.sectionIndex = g.section_index;
+        s.collapsed = g.collapsed;
+        s.loading = g.loading;
+        s.flattened = g.flattened;
+        for (const GridChild &child : g.children) {
+            s.childDirs.append(QVariantMap{{QStringLiteral("name"), text(child.name)},
+                                           {QStringLiteral("path"), text(child.path)}});
         }
+        s.photos.reserve(qsizetype(g.photos.size()));
+        for (const GridPhoto &p : g.photos) {
+            s.photos.append({p.index, text(p.name), text(p.path), text(p.thumb)});
+        }
+        next.append(std::move(s));
     }
     m_sections = std::move(next);
     m_photoAt.clear();

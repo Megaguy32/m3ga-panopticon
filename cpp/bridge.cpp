@@ -1,6 +1,7 @@
 #include "bridge.h"
 #include "navigation.h"
 #include "photogrid.h"
+#include "photos_overview/src/grid.cxxqt.h"
 
 #include <algorithm>
 #include <atomic>
@@ -129,44 +130,6 @@ double rust_core_pan_norm_x(const AppCore *core);
 double rust_core_pan_norm_y(const AppCore *core);
 bool rust_core_show_pixel_grid(const AppCore *core);
 
-int32_t rust_core_row_count(const AppCore *core);
-bool rust_core_row_is_header(const AppCore *core, int32_t row);
-bool rust_core_row_has_selection(const AppCore *core, int32_t row);
-bool rust_core_row_section_info(
-    const AppCore *core,
-    int32_t row,
-    WriteStrFn cb,
-    void *heading_ctx,
-    void *folder_path_ctx,
-    void *folder_name_ctx,
-    int32_t *out_direct_count,
-    bool *out_is_root,
-    int32_t *out_sec_index,
-    size_t *out_child_dir_count,
-    bool *out_is_collapsed,
-    bool *out_is_loading,
-    bool *out_is_flattened
-);
-bool rust_core_row_child_dir_at(
-    const AppCore *core,
-    int32_t row,
-    size_t child_idx,
-    WriteStrFn cb,
-    void *name_ctx,
-    void *path_ctx
-);
-size_t rust_core_row_photo_count(const AppCore *core, int32_t row);
-bool rust_core_row_photo_at(
-    const AppCore *core,
-    int32_t row,
-    size_t col_idx,
-    int32_t *out_global_idx,
-    WriteStrFn cb,
-    void *name_ctx,
-    void *path_ctx,
-    void *thumb_ctx,
-    void *rel_ctx
-);
 
 int32_t rust_core_tree_row_count(const AppCore *core);
 int32_t rust_core_tree_current_index(const AppCore *core);
@@ -842,176 +805,6 @@ private:
 
 } // namespace
 
-// ── OverviewRowModel Implementation ──────────────────────────────────────────
-
-OverviewRowModel::OverviewRowModel(AppCore *core, QObject *parent)
-    : QAbstractListModel(parent), m_core(core) {
-    sync();
-}
-
-int OverviewRowModel::rowCount(const QModelIndex &parent) const {
-    if (parent.isValid()) {
-        return 0;
-    }
-    return static_cast<int>(m_rows.size());
-}
-
-QHash<int, QByteArray> OverviewRowModel::roleNames() const {
-    return {
-        {RowTypeRole, QByteArrayLiteral("rowType")},
-        {HeadingRole, QByteArrayLiteral("heading")},
-        {FolderPathRole, QByteArrayLiteral("folderPath")},
-        {FolderNameRole, QByteArrayLiteral("folderName")},
-        {DirectCountRole, QByteArrayLiteral("directCount")},
-        {IsRootRole, QByteArrayLiteral("isRoot")},
-        {ChildDirsRole, QByteArrayLiteral("childDirs")},
-        {PhotosRole, QByteArrayLiteral("photos")},
-        {SectionIndexRole, QByteArrayLiteral("sectionIndex")},
-        {IsCollapsedRole, QByteArrayLiteral("isCollapsed")},
-        {IsLoadingRole, QByteArrayLiteral("isLoading")},
-        {IsFlattenedRole, QByteArrayLiteral("isFlattened")},
-    };
-}
-
-QVariant OverviewRowModel::data(const QModelIndex &index, int role) const {
-    if (!index.isValid() || index.row() < 0 || index.row() >= m_rows.size()) {
-        return {};
-    }
-    return m_rows.at(index.row()).values.value(role);
-}
-
-QVariantMap OverviewRowModel::rowData(int row) const {
-    QVariantMap out;
-    if (row >= 0 && row < m_rows.size()) {
-        const QHash<int, QByteArray> names = roleNames();
-        for (auto it = names.cbegin(); it != names.cend(); ++it) {
-            out.insert(QString::fromLatin1(it.value()), m_rows.at(row).values.value(it.key()));
-        }
-    }
-    return out;
-}
-
-QVector<OverviewRowModel::Row> OverviewRowModel::readRows() const {
-    const int count = rust_core_row_count(m_core);
-    QVector<Row> rows;
-    rows.reserve(count);
-    for (int row = 0; row < count; ++row) {
-        const bool isHeader = rust_core_row_is_header(m_core, row);
-        QString heading, folderPath, folderName;
-        int32_t directCount = 0;
-        bool isRoot = false;
-        int32_t secIndex = 0;
-        size_t childDirCount = 0;
-        bool isCollapsed = false;
-        bool isLoading = false;
-        bool isFlattened = false;
-        rust_core_row_section_info(
-            m_core, row, &write_qstring, &heading, &folderPath, &folderName, &directCount,
-            &isRoot, &secIndex, &childDirCount, &isCollapsed, &isLoading, &isFlattened
-        );
-
-        QVariantList childDirs;
-        QVariantList photos;
-        QString key = QStringLiteral("H") + folderPath;
-        if (isHeader) {
-            for (size_t i = 0; i < childDirCount; ++i) {
-                QString name, path;
-                if (rust_core_row_child_dir_at(m_core, row, i, &write_qstring, &name, &path)) {
-                    childDirs.append(QVariantMap{{QStringLiteral("name"), name},
-                                                 {QStringLiteral("path"), path}});
-                }
-            }
-        } else {
-            const size_t n = rust_core_row_photo_count(m_core, row);
-            for (size_t c = 0; c < n; ++c) {
-                int32_t index = 0;
-                QString name, path, thumb, rel;
-                if (rust_core_row_photo_at(
-                        m_core, row, c, &index, &write_qstring, &name, &path, &thumb, &rel
-                    )) {
-                    if (c == 0) {
-                        key = QStringLiteral("P") + path;
-                    }
-                    photos.append(QVariantMap{{QStringLiteral("globalIndex"), index},
-                                              {QStringLiteral("fileName"), name},
-                                              {QStringLiteral("filePath"), path},
-                                              {QStringLiteral("thumbUrl"), thumb},
-                                              {QStringLiteral("relFolder"), rel}});
-                }
-            }
-        }
-        rows.append({key, {
-            {RowTypeRole, isHeader ? QStringLiteral("header") : QStringLiteral("photos")},
-            {HeadingRole, heading},
-            {FolderPathRole, folderPath},
-            {FolderNameRole, folderName},
-            {DirectCountRole, directCount},
-            {IsRootRole, isRoot},
-            {ChildDirsRole, childDirs},
-            {PhotosRole, photos},
-            {SectionIndexRole, secIndex},
-            {IsCollapsedRole, isCollapsed},
-            {IsLoadingRole, isLoading},
-            {IsFlattenedRole, isFlattened},
-        }});
-    }
-    return rows;
-}
-
-void OverviewRowModel::sync() {
-    QVector<Row> next = readRows();
-    QSet<QString> wanted;
-    for (const Row &row : std::as_const(next)) {
-        wanted.insert(row.key);
-    }
-
-    // Drop the rows that are gone, in contiguous runs.
-    for (qsizetype last = m_rows.size() - 1; last >= 0; --last) {
-        if (wanted.contains(m_rows.at(last).key)) {
-            continue;
-        }
-        qsizetype first = last;
-        while (first > 0 && !wanted.contains(m_rows.at(first - 1).key)) {
-            --first;
-        }
-        beginRemoveRows({}, static_cast<int>(first), static_cast<int>(last));
-        m_rows.remove(first, last - first + 1);
-        endRemoveRows();
-        last = first;
-    }
-
-    QSet<QString> present;
-    for (const Row &row : std::as_const(m_rows)) {
-        present.insert(row.key);
-    }
-    for (qsizetype i = 0; i < next.size(); ++i) {
-        if (i < m_rows.size() && m_rows.at(i).key == next.at(i).key) {
-            if (m_rows.at(i).values != next.at(i).values) {
-                m_rows[i] = next.at(i);
-                const QModelIndex changed = index(static_cast<int>(i));
-                emit dataChanged(changed, changed);
-            }
-        } else if (!present.contains(next.at(i).key)) {
-            qsizetype end = i + 1;
-            while (end < next.size() && !present.contains(next.at(end).key)) {
-                ++end;
-            }
-            beginInsertRows({}, static_cast<int>(i), static_cast<int>(end - 1));
-            for (qsizetype j = i; j < end; ++j) {
-                m_rows.insert(j, next.at(j));
-            }
-            endInsertRows();
-            i = end - 1;
-        } else {
-            // Rows changed order: start over.
-            beginResetModel();
-            m_rows = std::move(next);
-            endResetModel();
-            return;
-        }
-    }
-}
-
 // ── FolderTreeModel Implementation ───────────────────────────────────────────
 
 FolderTreeModel::FolderTreeModel(AppCore *core, QObject *parent)
@@ -1134,7 +927,6 @@ BridgeController::BridgeController(
 )
     : QObject(parent),
       m_core(core),
-      m_rowModel(new OverviewRowModel(core, this)),
       m_treeModel(new FolderTreeModel(core, this)),
       m_fullCache(std::move(fullCache)),
       m_clearThumbsFn(std::move(clearThumbsFn)) {
@@ -1219,7 +1011,7 @@ void BridgeController::watchLoading() {
 
 // Publishes listings that changed underneath the view.
 void BridgeController::showDiskChanges() {
-    m_rowModel->sync();
+    syncSections();
     m_treeModel->sync();
     emit treeStateChanged();
     emit statsChanged();
@@ -1292,7 +1084,7 @@ void BridgeController::toggleFlattened(const QString &folderPath) {
     const bool changed = rust_core_toggle_flattened(
         m_core, reinterpret_cast<const uint8_t *>(utf8.constData()), static_cast<size_t>(utf8.size())
     );
-    m_rowModel->sync();
+    syncSections();
     if (changed) {
         emit statsChanged();
         syncCurrentPhotoCache(true);
@@ -1304,7 +1096,7 @@ void BridgeController::aggregateSelection(bool recursive) {
     if (!rust_core_aggregate_selection(m_core, recursive)) {
         return;
     }
-    m_rowModel->sync();
+    syncSections();
     if (wasViewer) {
         emit viewModeChanged();
     }
@@ -2013,6 +1805,15 @@ bool BridgeController::isFolderFlattened(const QString &folderPath) const {
     );
 }
 
+// The grid re-reads its sections only when what it shows has changed
+void BridgeController::syncSections() {
+    const uint64_t signature = grid_signature(*m_core);
+    if (signature != m_sectionsSignature) {
+        m_sectionsSignature = signature;
+        emit sectionsChanged();
+    }
+}
+
 void BridgeController::bumpSelectionAndMinimap() {
     rust_core_record_selection(m_core);
     ++m_selectionRevision;
@@ -2254,7 +2055,7 @@ bool BridgeController::showHidden() const {
 
 void BridgeController::toggleShowHidden() {
     rust_core_toggle_show_hidden(m_core);
-    m_rowModel->sync();
+    syncSections();
     emit statsChanged();
     notifyTree();
     syncCurrentPhotoCache(false);
@@ -2492,7 +2293,7 @@ void BridgeController::toggleFolderCollapsed(const QString &folderPath) {
         reinterpret_cast<const uint8_t *>(utf8.constData()),
         static_cast<size_t>(utf8.size())
     );
-    m_rowModel->sync();
+    syncSections();
     if (ok) {
         syncCurrentPhotoCache(true);
     }
@@ -2500,7 +2301,7 @@ void BridgeController::toggleFolderCollapsed(const QString &folderPath) {
 
 void BridgeController::toggleCollapseSelectedOrCurrent() {
     const bool ok = rust_core_toggle_collapse_selected_or_current(m_core);
-    m_rowModel->sync();
+    syncSections();
     if (ok) {
         syncCurrentPhotoCache(true);
     }
@@ -2529,64 +2330,6 @@ void BridgeController::setShowClearSelectionBanner(bool show) {
     settings.setValue(QStringLiteral("showClearSelectionBanner"), show);
     emit settingsChanged();
     bumpSelectionAndMinimap();
-}
-
-QVariantList BridgeController::minimapRows() const {
-    const int n = rust_core_row_count(m_core);
-    QVariantList out;
-    out.reserve(n);
-
-    int32_t curListRow = -1;
-    int32_t curHdrRow = -1;
-    rust_core_current_grid_rows(m_core, &curListRow, &curHdrRow);
-
-    for (int r = 0; r < n; ++r) {
-        const bool isHdr = rust_core_row_is_header(m_core, r);
-        QString heading, folderPath, folderName;
-        int32_t directCount = 0;
-        bool isRoot = false;
-        int32_t secIdx = 0;
-        size_t childDirCount = 0;
-        bool isCollapsed = false;
-        bool isLoading = false;
-        bool isFlattened = false;
-        rust_core_row_section_info(
-            m_core,
-            r,
-            &write_qstring,
-            &heading,
-            &folderPath,
-            &folderName,
-            &directCount,
-            &isRoot,
-            &secIdx,
-            &childDirCount,
-            &isCollapsed,
-            &isLoading,
-            &isFlattened
-        );
-
-        QVariantMap m;
-        m.insert(QStringLiteral("isHeader"), isHdr);
-        m.insert(QStringLiteral("heading"), heading);
-        m.insert(QStringLiteral("directCount"), directCount);
-        m.insert(QStringLiteral("sectionIndex"), secIdx);
-        m.insert(QStringLiteral("hasChildDirs"), childDirCount > 0);
-        int32_t firstIndex = -1;
-        if (!isHdr) {
-            QString pname, ppath, pthumb, prel;
-            rust_core_row_photo_at(m_core, r, 0, &firstIndex, &write_qstring, &pname, &ppath, &pthumb, &prel);
-        }
-        m.insert(QStringLiteral("firstIndex"), firstIndex);
-        m.insert(QStringLiteral("folderPath"), folderPath);
-        m.insert(QStringLiteral("isRoot"), isRoot);
-        m.insert(QStringLiteral("isCollapsed"), isCollapsed);
-        m.insert(QStringLiteral("photoCount"), isHdr ? 0 : static_cast<int>(rust_core_row_photo_count(m_core, r)));
-        m.insert(QStringLiteral("hasSelection"), rust_core_row_has_selection(m_core, r));
-        m.insert(QStringLiteral("isCursor"), r == curListRow);
-        out.append(m);
-    }
-    return out;
 }
 
 // ── Expandable Left File Tree (Alt+F1 3-State Machine) ───────────────────────
@@ -2694,7 +2437,7 @@ void BridgeController::treeNavigate(const std::function<int(int32_t *)> &call) {
     const bool wasViewer = rust_core_is_viewer_mode(m_core);
     int32_t scrolledRow = -1;
     const int result = call(&scrolledRow);
-    m_rowModel->sync();
+    syncSections();
 
     const bool isViewer = rust_core_is_viewer_mode(m_core);
     if (wasViewer != isViewer) {
@@ -2975,7 +2718,7 @@ void BridgeController::executePasteToTargets(
             totalPasted += res;
         }
     }
-    m_rowModel->sync();
+    syncSections();
 
     if (m_clearThumbsFn && totalPasted > 0) {
         m_clearThumbsFn();
@@ -3022,7 +2765,7 @@ void BridgeController::openSelectedPhoto() {
     const bool wasViewer = rust_core_is_viewer_mode(m_core);
     const QString prevRoot = rootPath();
     const bool changed = rust_core_open_selected_photo(m_core);
-    m_rowModel->sync();
+    syncSections();
 
     if (changed) {
         notifyTree();
@@ -3108,7 +2851,7 @@ void BridgeController::moveEnd(int mode) {
 void BridgeController::goUpDirectory() {
     const bool wasViewer = rust_core_is_viewer_mode(m_core);
     const bool ok = rust_core_go_up_directory(m_core);
-    m_rowModel->sync();
+    syncSections();
     if (ok) {
         if (wasViewer) {
             emit viewModeChanged();
@@ -3123,7 +2866,7 @@ void BridgeController::goUpDirectory() {
 void BridgeController::enterCurrentPhotoSubfolder() {
     const bool wasViewer = rust_core_is_viewer_mode(m_core);
     const bool ok = rust_core_enter_subfolder(m_core);
-    m_rowModel->sync();
+    syncSections();
     if (ok) {
         if (wasViewer) {
             emit viewModeChanged();
@@ -3161,7 +2904,7 @@ void BridgeController::openDirectory(const QString &pathOrUrl) {
         reinterpret_cast<const uint8_t *>(utf8.constData()),
         static_cast<size_t>(utf8.size())
     );
-    m_rowModel->sync();
+    syncSections();
     if (ok) {
         if (wasViewer) {
             emit viewModeChanged();
@@ -3176,7 +2919,7 @@ void BridgeController::openDirectory(const QString &pathOrUrl) {
 void BridgeController::goInHistory(bool forward) {
     const bool wasViewer = rust_core_is_viewer_mode(m_core);
     const bool ok = forward ? rust_core_go_forward(m_core) : rust_core_go_back(m_core);
-    m_rowModel->sync();
+    syncSections();
     if (!ok) {
         return;
     }
@@ -3206,7 +2949,7 @@ void BridgeController::refresh() {
         m_clearThumbsFn();
     }
     rust_core_refresh(m_core);
-    m_rowModel->sync();
+    syncSections();
     emit statsChanged();
     notifyTree();
     syncCurrentPhotoCache(false); // stay where the user is
@@ -3214,7 +2957,7 @@ void BridgeController::refresh() {
 
 void BridgeController::toggleRecursive() {
     rust_core_toggle_recursive(m_core);
-    m_rowModel->sync();
+    syncSections();
     emit statsChanged();
     notifyTree();
     syncCurrentPhotoCache(true);
@@ -3222,7 +2965,7 @@ void BridgeController::toggleRecursive() {
 
 void BridgeController::toggleShowEmptyFolders() {
     rust_core_toggle_empty_folders(m_core);
-    m_rowModel->sync();
+    syncSections();
     emit statsChanged();
     notifyTree();
     syncCurrentPhotoCache(true);
@@ -3235,7 +2978,7 @@ void BridgeController::setSearchQuery(const QString &query) {
         reinterpret_cast<const uint8_t *>(utf8.constData()),
         static_cast<size_t>(utf8.size())
     );
-    m_rowModel->sync();
+    syncSections();
     emit statsChanged();
     notifyTree();
     syncCurrentPhotoCache(true);
@@ -3250,7 +2993,7 @@ void BridgeController::setViewportWidth(int width) {
         return;
     }
     const bool changed = rust_core_set_viewport_width(m_core, width);
-    m_rowModel->sync();
+    syncSections();
     if (changed) {
         emit gridConfigChanged();
         ++m_minimapRevision;
@@ -3261,7 +3004,7 @@ void BridgeController::setViewportWidth(int width) {
 bool BridgeController::resizeCells(int viewportWidth) {
     const bool changed =
         rust_core_set_cell_size(m_core, qRound(m_imageSize * m_overviewZoom), viewportWidth);
-    m_rowModel->sync();
+    syncSections();
     if (changed) {
         emit gridConfigChanged();
     }
@@ -3272,7 +3015,7 @@ bool BridgeController::resizeCells(int viewportWidth) {
 
 void BridgeController::setColumns(int columns) {
     if (rust_core_set_columns(m_core, columns)) {
-        m_rowModel->sync();
+        syncSections();
         emit gridConfigChanged();
         ++m_minimapRevision;
         emit minimapChanged();

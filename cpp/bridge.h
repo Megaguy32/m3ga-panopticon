@@ -43,49 +43,6 @@ struct LastFullImageCache {
     QImage image;
 };
 
-class OverviewRowModel : public QAbstractListModel {
-    Q_OBJECT
-
-public:
-    enum Roles {
-        RowTypeRole = Qt::UserRole + 1,
-        HeadingRole,
-        FolderPathRole,
-        FolderNameRole,
-        DirectCountRole,
-        IsRootRole,
-        ChildDirsRole,
-        PhotosRole,
-        SectionIndexRole,
-        IsCollapsedRole,
-        IsLoadingRole,
-        IsFlattenedRole,
-    };
-
-    explicit OverviewRowModel(AppCore *core, QObject *parent = nullptr);
-
-    int rowCount(const QModelIndex &parent = QModelIndex()) const override;
-    QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
-    QHash<int, QByteArray> roleNames() const override;
-
-    // One row as an object keyed by role name, for views that lay out themselves
-    Q_INVOKABLE QVariantMap rowData(int row) const;
-
-    // Re-reads the rows from the core, changing only what differs, so that the
-    // view keeps its position and delegates while folders are still loading.
-    void sync();
-
-private:
-    struct Row {
-        QString key;
-        QHash<int, QVariant> values;
-    };
-    QVector<Row> readRows() const;
-
-    QVector<Row> m_rows;
-    AppCore *m_core;
-};
-
 class FolderTreeModel : public QAbstractListModel {
     Q_OBJECT
 
@@ -134,7 +91,6 @@ class BridgeController : public QObject {
     QML_NAMED_ELEMENT(AppController)
     QML_SINGLETON
 
-    Q_PROPERTY(QObject *rowModel READ rowModel CONSTANT FINAL)
     Q_PROPERTY(QObject *treeModel READ treeModel CONSTANT FINAL)
 
     Q_PROPERTY(QString rootPath READ rootPath NOTIFY rootPathChanged FINAL)
@@ -216,7 +172,8 @@ public:
         QObject *parent = nullptr
     );
 
-    QObject *rowModel() const { return m_rowModel; }
+    // The core, for the parts of the C++ side that read it through generated bridges
+    AppCore *core() const { return m_core; }
     QObject *treeModel() const { return m_treeModel; }
 
     QString rootPath() const;
@@ -390,7 +347,6 @@ public:
     Q_INVOKABLE void setShowClearSelectionBanner(bool show);
 
     // Minimap summary rows
-    Q_INVOKABLE QVariantList minimapRows() const;
 
     // Expandable Left File Tree APIs
     Q_INVOKABLE void setTreeVisible(bool visible);
@@ -474,6 +430,8 @@ signals:
     void currentIndexChanged();
     void selectionChanged();
     void minimapChanged();
+    // What the grid shows has changed (photos, folders, collapsing, loading)
+    void sectionsChanged();
     void settingsChanged();
     void treeStateChanged();
     void clipboardChanged();
@@ -526,13 +484,14 @@ private:
     void goInHistory(bool forward);
     void treeNavigate(const std::function<int(int32_t *)> &call);
     void syncCurrentPhotoCache(bool emitScroll);
+    void syncSections();
     void bumpSelectionAndMinimap();
     void putPathsOnClipboard(const QStringList &paths, bool isCut);
     bool readClipboardFiles(QStringList *outPaths, bool *outIsCut) const;
     void executePasteToTargets(const QStringList &srcPaths, const QStringList &destDirs, bool isCut);
 
     AppCore *m_core;
-    OverviewRowModel *m_rowModel;
+    uint64_t m_sectionsSignature = 0;
     FolderTreeModel *m_treeModel;
     std::shared_ptr<LastFullImageCache> m_fullCache;
     std::function<void()> m_clearThumbsFn;

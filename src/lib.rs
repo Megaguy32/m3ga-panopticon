@@ -4,6 +4,7 @@ extern crate cxx_qt_lib;
 
 mod core;
 mod ffi;
+mod grid;
 mod model;
 mod scan;
 
