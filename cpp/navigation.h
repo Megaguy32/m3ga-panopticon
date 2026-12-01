@@ -2,6 +2,7 @@
 
 #include <QList>
 #include <QObject>
+#include <QtQml/qqmlregistration.h>
 #include <QPointer>
 #include <QQuickItem>
 #include <QQuickWindow>
@@ -13,6 +14,8 @@
 
 class BridgeController;
 class QKeyEvent;
+class QQmlEngine;
+class QJSEngine;
 
 // Keyboard access to the widgets themselves:
 //  * Tab / Shift+Tab walk the widget hierarchy depth-first: into a widget's
@@ -28,14 +31,20 @@ class QKeyEvent;
 //   navList       a list that is one Tab stop
 class KeyboardNavigator : public QObject {
     Q_OBJECT
+    QML_NAMED_ELEMENT(KeyNav)
+    QML_SINGLETON
 
-    Q_PROPERTY(QQuickItem *focusItem READ focusItem NOTIFY focusItemChanged)
-    Q_PROPERTY(QVariantList accelerators READ accelerators NOTIFY acceleratorsChanged)
+    Q_PROPERTY(QQuickItem *focusItem READ focusItem NOTIFY focusItemChanged FINAL)
+    Q_PROPERTY(QVariantList accelerators READ accelerators NOTIFY acceleratorsChanged FINAL)
     // Whether the main view has the keyboard; its cursor is only a shadow otherwise
-    Q_PROPERTY(bool mainFocused READ mainFocused NOTIFY mainFocusedChanged)
+    Q_PROPERTY(bool mainFocused READ mainFocused NOTIFY mainFocusedChanged FINAL)
 
 public:
-    KeyboardNavigator(QQuickWindow *window, BridgeController *controller, QObject *parent = nullptr);
+    explicit KeyboardNavigator(BridgeController *controller, QObject *parent = nullptr);
+    void setWindow(QQuickWindow *window);
+    // The one instance, for QML
+    static KeyboardNavigator *create(QQmlEngine *, QJSEngine *);
+    static inline KeyboardNavigator *s_instance = nullptr;
 
     QQuickItem *focusItem() const { return m_focus; }
     QVariantList accelerators() const { return m_accelerators; }
@@ -79,7 +88,7 @@ private:
     void setFocusItem(QQuickItem *item);
     void activate(QQuickItem *item);
 
-    QQuickWindow *m_window;
+    QQuickWindow *m_window = nullptr;
     BridgeController *m_controller;
     QPointer<QQuickItem> m_focus;
     QVariantList m_accelerators;

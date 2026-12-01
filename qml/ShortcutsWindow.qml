@@ -19,7 +19,7 @@ Window {
     color: Kirigami.Theme.backgroundColor
 
     property string expandedName: ""
-    readonly property var allActions: appController.shortcutRevision >= 0 ? appController.shortcutActions() : []
+    readonly property var allActions: AppController.shortcutRevision >= 0 ? AppController.shortcutActions() : []
     readonly property var byName: {
         let map = {}
         for (const a of allActions)
@@ -43,7 +43,7 @@ Window {
 
     // Adds a shortcut (replacing `oldKeys`, if given), asking before taking it from another command
     function assign(name, keys, oldKeys) {
-        const holder = appController.shortcutConflict(name, keys)
+        const holder = AppController.shortcutConflict(name, keys)
         if (holder.length > 0) {
             conflictDialog.pending = { name: name, keys: keys, oldKeys: oldKeys }
             conflictDialog.subtitle = "This shortcut is used by “" + holder + "”. Reassign it?"
@@ -56,8 +56,8 @@ Window {
     function apply(name, keys, oldKeys) {
         Qt.callLater(function() {
             if (oldKeys.length > 0)
-                appController.removeShortcut(name, oldKeys)
-            appController.addShortcut(name, keys)
+                AppController.removeShortcut(name, oldKeys)
+            AppController.addShortcut(name, keys)
         })
     }
 
@@ -178,7 +178,7 @@ Window {
                                         const keys = modelData.keys
                                         const on = checked
                                         Qt.callLater(function() {
-                                            appController.setDefaultShortcutEnabled(name, keys, on)
+                                            AppController.setDefaultShortcutEnabled(name, keys, on)
                                         })
                                     }
                                 }
@@ -202,7 +202,7 @@ Window {
                                         checkForConflictsAgainst: 0
                                         onKeySequenceModified: {
                                             // A string copy: the value itself changes with the property
-                                            const recorded = appController.portableKeys(keySequence)
+                                            const recorded = AppController.portableKeys(keySequence)
                                             // Show the old key until the change is accepted
                                             keySequence = customRow.modelData.keys
                                             shortcutsWindow.assign(entry.info.name, recorded,
@@ -218,7 +218,7 @@ Window {
                                         onClicked: {
                                             const name = entry.info.name
                                             const keys = customRow.modelData.keys
-                                            Qt.callLater(function() { appController.removeShortcut(name, keys) })
+                                            Qt.callLater(function() { AppController.removeShortcut(name, keys) })
                                         }
                                     }
                                 }
@@ -234,7 +234,7 @@ Window {
                                     showCancelButton: true
                                     checkForConflictsAgainst: 0
                                     onKeySequenceModified: {
-                                        const recorded = appController.portableKeys(keySequence)
+                                        const recorded = AppController.portableKeys(keySequence)
                                         keySequence = "" // ready for the next one
                                         shortcutsWindow.assign(entry.info.name, recorded, "")
                                     }
@@ -245,7 +245,7 @@ Window {
                                 text: "Reset this command"
                                 onClicked: {
                                     const name = entry.info.name
-                                    Qt.callLater(function() { appController.resetShortcut(name) })
+                                    Qt.callLater(function() { AppController.resetShortcut(name) })
                                 }
                             }
                         }
@@ -262,7 +262,7 @@ Window {
             QQC2.Button {
                 icon.name: "document-revert"
                 text: "Defaults"
-                onClicked: appController.resetAllShortcuts()
+                onClicked: AppController.resetAllShortcuts()
             }
             Item { Layout.fillWidth: true }
             QQC2.Button {

@@ -1,34 +1,20 @@
+// CXX-Qt's start-up code initialises these crates, so they are always linked
+extern crate cxx_qt;
+extern crate cxx_qt_lib;
+
 mod core;
 mod ffi;
 mod model;
 mod scan;
 
 use std::collections::HashSet;
-use std::env;
-use std::ffi::{c_char, c_int, c_void, CString};
-use std::process::ExitCode;
+use std::ffi::c_void;
+#[cfg(not(test))]
+use std::ffi::{c_char, c_int};
+#[cfg(not(test))]
+use std::ffi::CString;
 
 use crate::core::AppCore;
-
-/// The embedded QML sources, unpacked by the C++ side at start-up.
-macro_rules! qml_files {
-    ($($name:literal),*) => {
-        &[$(($name, include_str!(concat!("../qml/", $name)))),*]
-    };
-}
-const QML_FILES: &[(&str, &str)] = qml_files!(
-    "Main.qml",
-    "OverviewPage.qml",
-    "PhotoViewerPage.qml",
-    "ShortcutsWindow.qml",
-    "Fling.qml",
-    "KineticArea.qml",
-    "ActionItem.qml",
-    "LocationField.qml",
-    "PaneResizer.qml",
-    "PaneHandle.qml",
-    "AppMenu.qml"
-);
 
 pub struct PendingInitConfig {
     pub target_path: Option<String>,
@@ -37,6 +23,7 @@ pub struct PendingInitConfig {
     pub supported_exts: HashSet<String>,
 }
 
+#[cfg(not(test))]
 extern "C" {
     fn cpp_run_kirigami_app(
         argc: c_int,
@@ -46,26 +33,6 @@ extern "C" {
         screenshot_dir_ptr: *const u8,
         screenshot_dir_len: usize,
     ) -> c_int;
-}
-
-#[no_mangle]
-pub extern "C" fn rust_qml_file_count() -> usize {
-    QML_FILES.len()
-}
-
-/// # Safety
-/// The contexts must be what `cb` expects; `idx` must be below the file count.
-#[no_mangle]
-pub unsafe extern "C" fn rust_qml_file(
-    idx: usize,
-    cb: ffi::WriteStrFn,
-    name_ctx: *mut c_void,
-    source_ctx: *mut c_void,
-) {
-    if let Some((name, source)) = QML_FILES.get(idx) {
-        cb(name_ctx, name.as_ptr(), name.len());
-        cb(source_ctx, source.as_ptr(), source.len());
-    }
 }
 
 /// Called from C++ AFTER `KIconTheme::initTheme()` and `QApplication` have been constructed
@@ -102,6 +69,7 @@ pub unsafe extern "C" fn rust_core_destroy(core_ptr: *mut c_void) {
     }
 }
 
+#[cfg(not(test))]
 fn print_help() {
     println!(
         "photos-overview {} (Rust + Qt6 QML + KDE Kirigami)\n\
@@ -120,8 +88,16 @@ fn print_help() {
     );
 }
 
-fn main() -> ExitCode {
-    let raw_args: Vec<String> = env::args().collect();
+/// The application's entry point, called by the C++ `main`.
+///
+/// # Safety
+/// `argv` must hold `argc` valid C strings, as passed to `main`.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "C" fn photos_overview_main(argc: c_int, argv: *const *const c_char) -> c_int {
+    let raw_args: Vec<String> = (0..argc.max(0) as usize)
+        .map(|i| unsafe { std::ffi::CStr::from_ptr(*argv.add(i)) }.to_string_lossy().into_owned())
+        .collect();
 
     let mut target_path: Option<String> = None;
     let mut initial_zoom: Option<f64> = None;
@@ -139,7 +115,7 @@ fn main() -> ExitCode {
         match arg.as_str() {
             "-h" | "--help" => {
                 print_help();
-                return ExitCode::SUCCESS;
+                return 0;
             }
             "--no-recursive" => {
                 no_recursive = true;
@@ -151,7 +127,7 @@ fn main() -> ExitCode {
                 i += 1;
                 if i >= raw_args.len() {
                     eprintln!("Error: --screenshots requires a directory path");
-                    return ExitCode::from(2);
+                    return 2;
                 }
                 screenshot_dir = raw_args[i].clone();
             }
@@ -159,13 +135,13 @@ fn main() -> ExitCode {
                 i += 1;
                 if i >= raw_args.len() {
                     eprintln!("Error: --zoom requires a percentage number (e.g. 200)");
-                    return ExitCode::from(2);
+                    return 2;
                 }
                 match raw_args[i].parse::<f64>() {
                     Ok(v) if v > 0.0 => initial_zoom = Some(v),
                     _ => {
                         eprintln!("Error: invalid --zoom value '{}'", raw_args[i]);
-                        return ExitCode::from(2);
+                        return 2;
                     }
                 }
             }
@@ -201,7 +177,7 @@ fn main() -> ExitCode {
     let argc = c_ptrs.len() as c_int;
     c_ptrs.push(std::ptr::null_mut());
 
-    let exit_code = unsafe {
+    unsafe {
         cpp_run_kirigami_app(
             argc,
             c_ptrs.as_mut_ptr(),
@@ -210,15 +186,10 @@ fn main() -> ExitCode {
             screenshot_dir.as_ptr(),
             screenshot_dir_len_or_zero(&screenshot_dir),
         )
-    };
-
-    if exit_code == 0 {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::from((exit_code.unsigned_abs() & 0xff) as u8)
     }
 }
 
+#[cfg(not(test))]
 fn screenshot_dir_len_or_zero(s: &str) -> usize {
     s.len()
 }

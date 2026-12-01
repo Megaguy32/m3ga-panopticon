@@ -31,14 +31,14 @@ QQC2.TextField {
     }
 
     function showHistory() {
-        showMatches(appController.recentLocations, true)
+        showMatches(AppController.recentLocations, true)
     }
 
     function take(index) {
         text = matches[index]
         cursorPosition = text.length
         showingHistory = false
-        appController.requestCompletions(text) // go on into the chosen folder
+        AppController.requestCompletions(text) // go on into the chosen folder
     }
 
     function commonPrefix(list) {
@@ -55,14 +55,14 @@ QQC2.TextField {
             take(suggestions.currentIndex)
         } else if (!popup.opened || matches.length === 0) {
             showingHistory = false
-            appController.requestCompletions(text)
+            AppController.requestCompletions(text)
         } else if (matches.length === 1) {
             take(0)
         } else {
             const prefix = commonPrefix(matches)
             if (prefix.length > text.length) {
                 text = prefix
-                appController.requestCompletions(text)
+                AppController.requestCompletions(text)
             } else {
                 suggestions.currentIndex = 0
             }
@@ -71,13 +71,13 @@ QQC2.TextField {
 
     onTextEdited: {
         showingHistory = false
-        appController.requestCompletions(text)
+        AppController.requestCompletions(text)
     }
     onActiveFocusChanged: if (!activeFocus) popup.close()
     onVisibleChanged: if (!visible) popup.close()
 
     Connections {
-        target: appController
+        target: AppController
         function onCompletionsReady(list) {
             if (field.activeFocus && !field.showingHistory && field.text.length > 0)
                 field.showMatches(list.filter(item => item !== field.text), false)

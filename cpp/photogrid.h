@@ -12,6 +12,7 @@
 #include <QPointer>
 #include <QQmlComponent>
 #include <QQuickItem>
+#include <QtQml/qqmlregistration.h>
 #include <QTimer>
 #include <QVariantList>
 #include <QVector>
@@ -20,42 +21,43 @@ class BridgeController;
 
 class PhotoGrid : public QQuickItem {
     Q_OBJECT
-    Q_PROPERTY(QObject *controller READ controller WRITE setController NOTIFY controllerChanged)
-    Q_PROPERTY(QQmlComponent *headerDelegate MEMBER m_headerDelegate NOTIFY delegatesChanged)
-    Q_PROPERTY(QQmlComponent *cardDelegate MEMBER m_cardDelegate NOTIFY delegatesChanged)
-    Q_PROPERTY(QQmlComponent *cursorDelegate MEMBER m_cursorDelegate NOTIFY delegatesChanged)
-    Q_PROPERTY(QQmlComponent *dropDelegate MEMBER m_dropDelegate NOTIFY delegatesChanged)
-    Q_PROPERTY(QQmlComponent *bandDelegate MEMBER m_bandDelegate NOTIFY delegatesChanged)
+    QML_ELEMENT
+    Q_PROPERTY(QObject *controller READ controller WRITE setController NOTIFY controllerChanged FINAL)
+    Q_PROPERTY(QQmlComponent *headerDelegate MEMBER m_headerDelegate NOTIFY delegatesChanged FINAL)
+    Q_PROPERTY(QQmlComponent *cardDelegate MEMBER m_cardDelegate NOTIFY delegatesChanged FINAL)
+    Q_PROPERTY(QQmlComponent *cursorDelegate MEMBER m_cursorDelegate NOTIFY delegatesChanged FINAL)
+    Q_PROPERTY(QQmlComponent *dropDelegate MEMBER m_dropDelegate NOTIFY delegatesChanged FINAL)
+    Q_PROPERTY(QQmlComponent *bandDelegate MEMBER m_bandDelegate NOTIFY delegatesChanged FINAL)
 
     // Kirigami units, handed over once by QML
-    Q_PROPERTY(qreal gridUnit MEMBER m_gridUnit NOTIFY unitsChanged)
-    Q_PROPERTY(qreal smallSpacing MEMBER m_smallSpacing NOTIFY unitsChanged)
-    Q_PROPERTY(qreal mediumSpacing MEMBER m_mediumSpacing NOTIFY unitsChanged)
-    Q_PROPERTY(qreal largeSpacing MEMBER m_largeSpacing NOTIFY unitsChanged)
-    Q_PROPERTY(int animationDuration MEMBER m_animationDuration NOTIFY unitsChanged)
-    Q_PROPERTY(bool animate MEMBER m_animate NOTIFY unitsChanged)
+    Q_PROPERTY(qreal gridUnit MEMBER m_gridUnit NOTIFY unitsChanged FINAL)
+    Q_PROPERTY(qreal smallSpacing MEMBER m_smallSpacing NOTIFY unitsChanged FINAL)
+    Q_PROPERTY(qreal mediumSpacing MEMBER m_mediumSpacing NOTIFY unitsChanged FINAL)
+    Q_PROPERTY(qreal largeSpacing MEMBER m_largeSpacing NOTIFY unitsChanged FINAL)
+    Q_PROPERTY(int animationDuration MEMBER m_animationDuration NOTIFY unitsChanged FINAL)
+    Q_PROPERTY(bool animate MEMBER m_animate NOTIFY unitsChanged FINAL)
 
     // Live sizes: they follow gestures, sliders and eased steps every frame
-    Q_PROPERTY(qreal zoom READ zoom WRITE setZoom NOTIFY zoomChanged)
-    Q_PROPERTY(qreal imageFactor READ imageFactor WRITE setImageFactor NOTIFY zoomChanged)
-    Q_PROPERTY(bool resizing READ resizing NOTIFY resizingChanged)
+    Q_PROPERTY(qreal zoom READ zoom WRITE setZoom NOTIFY zoomChanged FINAL)
+    Q_PROPERTY(qreal imageFactor READ imageFactor WRITE setImageFactor NOTIFY zoomChanged FINAL)
+    Q_PROPERTY(bool resizing READ resizing NOTIFY resizingChanged FINAL)
     // Sizes at rest: what the delegates lay themselves out with. While a zoom
     // moves, the GPU scales them to the live size; they are laid out anew once.
-    Q_PROPERTY(qreal restZoom READ restZoom NOTIFY restChanged)
-    Q_PROPERTY(qreal restCell READ restCell NOTIFY restChanged)
-    Q_PROPERTY(qreal restTextZoom READ restTextZoom NOTIFY restChanged)
-    Q_PROPERTY(int restCardSize READ restCardSize NOTIFY restChanged)
-    Q_PROPERTY(int restCaptionHeight READ restCaptionHeight NOTIFY restChanged)
-    Q_PROPERTY(qreal restCaptionRoom READ restCaptionRoom NOTIFY restChanged)
-    Q_PROPERTY(int restCardPadding READ restCardPadding NOTIFY restChanged)
-    Q_PROPERTY(int restHeaderCardHeight READ restHeaderCardHeight NOTIFY restChanged)
-    Q_PROPERTY(int restChipRowHeight READ restChipRowHeight NOTIFY restChanged)
-    Q_PROPERTY(int thumbSize READ thumbSize NOTIFY restChanged)
+    Q_PROPERTY(qreal restZoom READ restZoom NOTIFY restChanged FINAL)
+    Q_PROPERTY(qreal restCell READ restCell NOTIFY restChanged FINAL)
+    Q_PROPERTY(qreal restTextZoom READ restTextZoom NOTIFY restChanged FINAL)
+    Q_PROPERTY(int restCardSize READ restCardSize NOTIFY restChanged FINAL)
+    Q_PROPERTY(int restCaptionHeight READ restCaptionHeight NOTIFY restChanged FINAL)
+    Q_PROPERTY(qreal restCaptionRoom READ restCaptionRoom NOTIFY restChanged FINAL)
+    Q_PROPERTY(int restCardPadding READ restCardPadding NOTIFY restChanged FINAL)
+    Q_PROPERTY(int restHeaderCardHeight READ restHeaderCardHeight NOTIFY restChanged FINAL)
+    Q_PROPERTY(int restChipRowHeight READ restChipRowHeight NOTIFY restChanged FINAL)
+    Q_PROPERTY(int thumbSize READ thumbSize NOTIFY restChanged FINAL)
 
-    Q_PROPERTY(qreal position READ position NOTIFY positionChanged)
-    Q_PROPERTY(qreal contentHeight READ contentHeight NOTIFY layoutChanged)
-    Q_PROPERTY(int columns READ columns NOTIFY layoutChanged)
-    Q_PROPERTY(QString dropPath READ dropPath WRITE setDropPath NOTIFY dropPathChanged)
+    Q_PROPERTY(qreal position READ position NOTIFY positionChanged FINAL)
+    Q_PROPERTY(qreal contentHeight READ contentHeight NOTIFY layoutChanged FINAL)
+    Q_PROPERTY(int columns READ columns NOTIFY layoutChanged FINAL)
+    Q_PROPERTY(QString dropPath READ dropPath WRITE setDropPath NOTIFY dropPathChanged FINAL)
 
 public:
     explicit PhotoGrid(QQuickItem *parent = nullptr);
@@ -342,16 +344,17 @@ private:
 // does; scrolling only moves the lens.
 class PhotoMinimap : public QQuickItem {
     Q_OBJECT
-    Q_PROPERTY(PhotoGrid *grid READ grid WRITE setGrid NOTIFY gridChanged)
-    Q_PROPERTY(QColor highlightColor MEMBER m_highlight NOTIFY colorsChanged)
-    Q_PROPERTY(QColor textColor MEMBER m_text NOTIFY colorsChanged)
-    Q_PROPERTY(QColor neutralColor MEMBER m_neutral NOTIFY colorsChanged)
-    Q_PROPERTY(qreal lensY READ lensY NOTIFY lensChanged)
-    Q_PROPERTY(qreal lensHeight READ lensHeight NOTIFY lensChanged)
-    Q_PROPERTY(bool lensVisible READ lensVisible NOTIFY lensChanged)
-    Q_PROPERTY(bool pressed READ pressed NOTIFY pressedChanged)
-    Q_PROPERTY(QString hoverHeading READ hoverHeading NOTIFY hoverChanged)
-    Q_PROPERTY(qreal hoverY READ hoverY NOTIFY hoverChanged)
+    QML_ELEMENT
+    Q_PROPERTY(PhotoGrid *grid READ grid WRITE setGrid NOTIFY gridChanged FINAL)
+    Q_PROPERTY(QColor highlightColor MEMBER m_highlight NOTIFY colorsChanged FINAL)
+    Q_PROPERTY(QColor textColor MEMBER m_text NOTIFY colorsChanged FINAL)
+    Q_PROPERTY(QColor neutralColor MEMBER m_neutral NOTIFY colorsChanged FINAL)
+    Q_PROPERTY(qreal lensY READ lensY NOTIFY lensChanged FINAL)
+    Q_PROPERTY(qreal lensHeight READ lensHeight NOTIFY lensChanged FINAL)
+    Q_PROPERTY(bool lensVisible READ lensVisible NOTIFY lensChanged FINAL)
+    Q_PROPERTY(bool pressed READ pressed NOTIFY pressedChanged FINAL)
+    Q_PROPERTY(QString hoverHeading READ hoverHeading NOTIFY hoverChanged FINAL)
+    Q_PROPERTY(qreal hoverY READ hoverY NOTIFY hoverChanged FINAL)
 
 public:
     explicit PhotoMinimap(QQuickItem *parent = nullptr);

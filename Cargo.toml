@@ -1,9 +1,23 @@
 [package]
-name = "photos-overview"
+name = "photos_overview"
 version = "0.3.0"
 edition = "2021"
 description = "Recursive ls-R style Linux photo overview & pixel-exact viewer built in Rust with Qt6 QML & KDE Kirigami"
 
-[[bin]]
-name = "photos-overview"
-path = "src/main.rs"
+# The Rust core is a static library linked into the KDE application that
+# CMake builds (see CMakeLists.txt); `cargo test` runs its unit tests.
+[lib]
+name = "photos_overview"
+path = "src/lib.rs"
+crate-type = ["staticlib", "rlib"]
+
+# CXX-Qt from its development branch, pinned: it carries the fixes for QML
+# ahead-of-time compilation order (#1509) and release-build asserts (#1510)
+# that 0.10.0 lacks.
+[dependencies]
+cxx = "1.0.176"
+cxx-qt = { git = "https://github.com/KDAB/cxx-qt", rev = "042a085c4bccfbe1a3fcad72bee4db9522e08218" }
+cxx-qt-lib = { git = "https://github.com/KDAB/cxx-qt", rev = "042a085c4bccfbe1a3fcad72bee4db9522e08218", features = ["qt_gui", "qt_qml"] }
+
+[build-dependencies]
+cxx-qt-build = { git = "https://github.com/KDAB/cxx-qt", rev = "042a085c4bccfbe1a3fcad72bee4db9522e08218" }

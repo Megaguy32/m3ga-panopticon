@@ -46,12 +46,20 @@ A fast, memory-safe Linux photo overview and pixel-exact image viewer written in
 
 ## Building & Running
 
+A KDE application built with CMake and Extra CMake Modules. The Rust core is a
+static library built through [CXX-Qt](https://github.com/KDAB/cxx-qt) (pinned to a
+development commit, see `Cargo.toml`); the QML is compiled into the
+`org.kde.photosoverview` module.
+
 ```bash
-# needs Qt 6 and KDE Frameworks 6 (Kirigami, KIO, KXmlGui, KCompletion, KCoreAddons)
-cargo build --release
-./photos-overview [PATH]
-./photos-overview --zoom 200 /path/to/photos/sprite.png
-./target/release/photos-overview --self-test
+# needs Rust, Qt 6, Extra CMake Modules and KDE Frameworks 6
+# (Kirigami, KIO, KXmlGui, KConfig, KCompletion, KCoreAddons, KIconThemes)
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+./build/bin/photos-overview [PATH]
+./build/bin/photos-overview --zoom 200 /path/to/photos/sprite.png
+./build/bin/photos-overview --self-test   # end-to-end UI test
+cargo test --release                      # Rust core tests
 ```
 
 ## Keyboard Shortcuts

@@ -14,13 +14,13 @@ Kirigami.ApplicationWindow {
     minimumHeight: 480
 
     title: {
-        if (appController.viewMode === "viewer" && appController.currentFileName.length > 0) {
-            let zLabel = appController.zoomMode === "explicit"
+        if (AppController.viewMode === "viewer" && AppController.currentFileName.length > 0) {
+            let zLabel = AppController.zoomMode === "explicit"
                          ? viewerPage.effectivePercent + "% Locked"
                          : "Fit " + viewerPage.effectivePercent + "%"
-            return appController.currentFileName + " [" + zLabel + "] — " + appController.rootName
+            return AppController.currentFileName + " [" + zLabel + "] — " + AppController.rootName
         }
-        return appController.rootName + " (" + appController.totalPhotos + " photos) — Photos Overview"
+        return AppController.rootName + " (" + AppController.totalPhotos + " photos) — Photos Overview"
     }
 
     property bool editingPath: false
@@ -66,7 +66,7 @@ Kirigami.ApplicationWindow {
 
     // "Label (shortcut)", following whatever is configured in the shortcuts dialog
     function sc(label, name) {
-        const keys = appController.shortcutRevision >= 0 ? appController.shortcutLabel(name) : ""
+        const keys = AppController.shortcutRevision >= 0 ? AppController.shortcutLabel(name) : ""
         return keys.length > 0 ? label + " (" + keys + ")" : label
     }
 
@@ -74,12 +74,12 @@ Kirigami.ApplicationWindow {
     pageStack.globalToolBar.showNavigationButtons: Kirigami.ApplicationHeaderStyle.NoNavigationButtons
 
     Connections {
-        target: appController
+        target: AppController
         function onOpenFolderDialogRequested() {
             folderDialog.open()
         }
         function onFocusPathBarRequested() {
-            pathTextField.text = appController.rootPath + "/"
+            pathTextField.text = AppController.rootPath + "/"
             rootWin.editingPath = true
             pathTextField.forceActiveFocus()
             pathTextField.selectAll()
@@ -119,12 +119,12 @@ Kirigami.ApplicationWindow {
     FolderDialog {
         id: folderDialog
         title: "Open Photo Folder"
-        currentFolder: "file://" + appController.rootPath
+        currentFolder: "file://" + AppController.rootPath
         onAccepted: {
             const folderStr = selectedFolder.toString()
             rootWin.restoreCanvasFocus()
             Qt.callLater(function() {
-                appController.openDirectory(folderStr)
+                AppController.openDirectory(folderStr)
             })
         }
         onRejected: rootWin.restoreCanvasFocus()
@@ -163,7 +163,7 @@ Kirigami.ApplicationWindow {
                         const dest = modelData
                         pasteDestDialog.close()
                         Qt.callLater(function() {
-                            appController.pasteFilesInto(dest)
+                            AppController.pasteFilesInto(dest)
                         })
                     }
                 }
@@ -183,7 +183,7 @@ Kirigami.ApplicationWindow {
                     const allDirs = pasteDestDialog.candidateDirs
                     pasteDestDialog.close()
                     Qt.callLater(function() {
-                        appController.pasteFilesIntoAll(allDirs)
+                        AppController.pasteFilesIntoAll(allDirs)
                     })
                 }
             }
@@ -214,8 +214,8 @@ Kirigami.ApplicationWindow {
             QQC2.CheckBox {
                 Layout.fillWidth: true
                 text: "Show restore banner when multi-selection is cleared by arrow keys"
-                checked: appController.showClearSelectionBanner
-                onToggled: appController.setShowClearSelectionBanner(checked)
+                checked: AppController.showClearSelectionBanner
+                onToggled: AppController.setShowClearSelectionBanner(checked)
             }
 
             Kirigami.Separator { Layout.fillWidth: true }
@@ -225,7 +225,7 @@ Kirigami.ApplicationWindow {
                 text: "Configure Keyboard Shortcuts…"
                 onClicked: {
                     settingsDialog.close()
-                    appController.configureShortcuts()
+                    AppController.configureShortcuts()
                 }
             }
         }
@@ -238,31 +238,31 @@ Kirigami.ApplicationWindow {
             text: "Folders"
             tooltip: rootWin.sc("Toggle / Focus Left File Tree Sidebar", "toggle_tree")
             checkable: true
-            checked: appController.treeVisible
-            onTriggered: appController.toggleFileTreeFocus()
+            checked: AppController.treeVisible
+            onTriggered: AppController.toggleFileTreeFocus()
         },
         Kirigami.Action {
             icon.name: "go-previous"
             text: "Back"
             tooltip: rootWin.sc("Back in Folder History", "go_back")
-            enabled: appController.canGoBack
+            enabled: AppController.canGoBack
             displayHint: Kirigami.DisplayHint.IconOnly
-            onTriggered: Qt.callLater(function() { appController.goBack() })
+            onTriggered: Qt.callLater(function() { AppController.goBack() })
         },
         Kirigami.Action {
             icon.name: "go-next"
             text: "Forward"
             tooltip: rootWin.sc("Forward in Folder History", "go_forward")
-            enabled: appController.canGoForward
+            enabled: AppController.canGoForward
             displayHint: Kirigami.DisplayHint.IconOnly
-            onTriggered: Qt.callLater(function() { appController.goForward() })
+            onTriggered: Qt.callLater(function() { AppController.goForward() })
         },
         Kirigami.Action {
             icon.name: "go-up"
             text: "Up"
             tooltip: rootWin.sc("Go Up to Parent Directory", "go_up")
-            enabled: appController.canGoUp
-            onTriggered: Qt.callLater(function() { appController.goUpDirectory() })
+            enabled: AppController.canGoUp
+            onTriggered: Qt.callLater(function() { AppController.goUpDirectory() })
         },
         Kirigami.Action {
             icon.name: "folder-open"
@@ -278,15 +278,15 @@ Kirigami.ApplicationWindow {
             text: "ls -R"
             tooltip: rootWin.sc("Toggle Recursive Child Folder Overview", "toggle_recursive")
             checkable: true
-            checked: appController.recursive
-            onTriggered: Qt.callLater(function() { appController.toggleRecursive() })
+            checked: AppController.recursive
+            onTriggered: Qt.callLater(function() { AppController.toggleRecursive() })
         },
         Kirigami.Action {
             icon.name: "view-preview"
             text: "View Photo"
             tooltip: rootWin.sc("Open Selected Photo", "view_photo")
-            enabled: appController.currentIndex >= 0
-            onTriggered: Qt.callLater(function() { appController.openSelectedPhoto() })
+            enabled: AppController.currentIndex >= 0
+            onTriggered: Qt.callLater(function() { AppController.openSelectedPhoto() })
         }
     ]
 
@@ -295,14 +295,14 @@ Kirigami.ApplicationWindow {
             icon.name: "go-up"
             text: "Up"
             tooltip: rootWin.sc("Go Up to Parent Directory", "go_up")
-            enabled: appController.canGoUp
-            onTriggered: Qt.callLater(function() { appController.goUpDirectory() })
+            enabled: AppController.canGoUp
+            onTriggered: Qt.callLater(function() { AppController.goUpDirectory() })
         },
         Kirigami.Action {
             icon.name: "view-grid"
             text: "Overview"
             tooltip: rootWin.sc("Return to Recursive ls-R Overview", "close_viewer")
-            onTriggered: Qt.callLater(function() { appController.closeViewer() })
+            onTriggered: Qt.callLater(function() { AppController.closeViewer() })
         },
         Kirigami.Action {
             separator: true
@@ -311,17 +311,17 @@ Kirigami.ApplicationWindow {
             icon.name: "arrow-left"
             text: "Prev"
             tooltip: rootWin.sc("Previous Photo — Keeps Zoom", "prev_photo")
-            enabled: appController.currentIndex > 0
+            enabled: AppController.currentIndex > 0
             displayHint: Kirigami.DisplayHint.IconOnly
-            onTriggered: appController.moveLeft(0)
+            onTriggered: AppController.moveLeft(0)
         },
         Kirigami.Action {
             icon.name: "arrow-right"
             text: "Next"
             tooltip: rootWin.sc("Next Photo — Keeps Zoom", "next_photo")
-            enabled: appController.currentIndex >= 0 && appController.currentIndex < appController.totalPhotos - 1
+            enabled: AppController.currentIndex >= 0 && AppController.currentIndex < AppController.totalPhotos - 1
             displayHint: Kirigami.DisplayHint.IconOnly
-            onTriggered: appController.moveRight(0)
+            onTriggered: AppController.moveRight(0)
         },
         Kirigami.Action {
             icon.name: "zoom-out"
@@ -334,30 +334,30 @@ Kirigami.ApplicationWindow {
             text: "Fit"
             tooltip: rootWin.sc("Fit to Window", "zoom_fit")
             checkable: true
-            checked: appController.zoomMode === "fit"
-            onTriggered: appController.resetZoomToFit()
+            checked: AppController.zoomMode === "fit"
+            onTriggered: AppController.resetZoomToFit()
         },
         Kirigami.Action {
             icon.name: "zoom-original"
             text: "100%"
             tooltip: rootWin.sc("Persistent 1:1 Native Pixels", "zoom_100")
             checkable: true
-            checked: appController.zoomMode === "explicit" && Math.abs(appController.zoomFactor - 1.0) < 0.01
-            onTriggered: appController.setExplicitZoom(1.0)
+            checked: AppController.zoomMode === "explicit" && Math.abs(AppController.zoomFactor - 1.0) < 0.01
+            onTriggered: AppController.setExplicitZoom(1.0)
         },
         Kirigami.Action {
             text: "200%"
             tooltip: rootWin.sc("Persistent 200% Zoom Across Photos", "zoom_200")
             checkable: true
-            checked: appController.zoomMode === "explicit" && Math.abs(appController.zoomFactor - 2.0) < 0.01
-            onTriggered: appController.setExplicitZoom(2.0)
+            checked: AppController.zoomMode === "explicit" && Math.abs(AppController.zoomFactor - 2.0) < 0.01
+            onTriggered: AppController.setExplicitZoom(2.0)
         },
         Kirigami.Action {
             text: "800%"
             tooltip: rootWin.sc("Persistent 800% Pixel-Level Zoom", "zoom_800")
             checkable: true
-            checked: appController.zoomMode === "explicit" && Math.abs(appController.zoomFactor - 8.0) < 0.01
-            onTriggered: appController.setExplicitZoom(8.0)
+            checked: AppController.zoomMode === "explicit" && Math.abs(AppController.zoomFactor - 8.0) < 0.01
+            onTriggered: AppController.setExplicitZoom(8.0)
         },
         Kirigami.Action {
             icon.name: "zoom-in"
@@ -370,15 +370,15 @@ Kirigami.ApplicationWindow {
             text: "Pixel Grid"
             tooltip: rootWin.sc("Toggle 1px Pixel Grid at ≥600% Zoom", "pixel_grid")
             checkable: true
-            checked: appController.showPixelGrid
-            onTriggered: appController.togglePixelGrid()
+            checked: AppController.showPixelGrid
+            onTriggered: AppController.togglePixelGrid()
         }
     ]
 
     // ── Keyboard Navigation Overlays ─────────────────────────────────────────
     // Tab focus ring: lives inside the focused item, so it follows it around
     Rectangle {
-        parent: keyNav ? keyNav.focusItem : null
+        parent: KeyNav.focusItem
         visible: parent !== null
         anchors.fill: parent
         z: 1000
@@ -395,7 +395,7 @@ Kirigami.ApplicationWindow {
         z: 1000
 
         Repeater {
-            model: keyNav ? keyNav.accelerators : []
+            model: KeyNav.accelerators
 
             delegate: Kirigami.ShadowedRectangle {
                 id: badge
@@ -429,7 +429,7 @@ Kirigami.ApplicationWindow {
     // never assigns them to a button.
     Item {
         Repeater {
-            model: appController.reservedAccelerators
+            model: AppController.reservedAccelerators
 
             delegate: Item {
                 required property string modelData
@@ -443,17 +443,17 @@ Kirigami.ApplicationWindow {
     // ── Application Menu (Alt+M) ─────────────────────────────────────────────
     AppMenu {
         id: appMenu
-        onClosed: if (appController.viewMode.length > 0) canvasStage.forceActiveFocus()
+        onClosed: if (AppController.viewMode.length > 0) canvasStage.forceActiveFocus()
 
         ActionItem { command: "open_folder" }
 
         AppMenu {
             title: "&View"
-            ActionItem { command: "toggle_tree"; checkable: true; checked: appController.treeVisible }
-            ActionItem { command: "toggle_tree_top"; checkable: true; checked: appController.treeTopIsFsRoot }
-            ActionItem { command: "toggle_recursive"; checkable: true; checked: appController.recursive }
-            ActionItem { command: "toggle_empty"; checkable: true; checked: appController.showEmptyFolders }
-            ActionItem { command: "show_hidden"; checkable: true; checked: appController.showHidden }
+            ActionItem { command: "toggle_tree"; checkable: true; checked: AppController.treeVisible }
+            ActionItem { command: "toggle_tree_top"; checkable: true; checked: AppController.treeTopIsFsRoot }
+            ActionItem { command: "toggle_recursive"; checkable: true; checked: AppController.recursive }
+            ActionItem { command: "toggle_empty"; checkable: true; checked: AppController.showEmptyFolders }
+            ActionItem { command: "show_hidden"; checkable: true; checked: AppController.showHidden }
             QQC2.MenuSeparator {}
             ActionItem { command: "zoom_view_reset" }
             ActionItem { command: "resize_mode" }
@@ -470,8 +470,8 @@ Kirigami.ApplicationWindow {
             QQC2.MenuItem {
                 text: "Drag Selection Includes Folders"
                 checkable: true
-                checked: appController.dragIncludesFolders
-                onTriggered: appController.toggleDragIncludesFolders()
+                checked: AppController.dragIncludesFolders
+                onTriggered: AppController.toggleDragIncludesFolders()
             }
             ActionItem { command: "aggregate_recursive" }
             ActionItem { command: "aggregate_direct" }
@@ -505,11 +505,11 @@ Kirigami.ApplicationWindow {
     pageStack.initialPage: Kirigami.Page {
         id: mainPage
         padding: 0
-        title: appController.viewMode === "viewer" && appController.currentFileName.length > 0
-               ? appController.currentFileName
-               : appController.rootName
+        title: AppController.viewMode === "viewer" && AppController.currentFileName.length > 0
+               ? AppController.currentFileName
+               : AppController.rootName
 
-        actions: appController.viewMode === "viewer"
+        actions: AppController.viewMode === "viewer"
                  ? rootWin.viewerActions
                  : rootWin.overviewActions
 
@@ -560,7 +560,7 @@ Kirigami.ApplicationWindow {
                         height: crumbFlick.height
                         x: crumbFlick.contentX
                         cursorShape: Qt.IBeamCursor
-                        onClicked: appController.triggerAction("edit_location")
+                        onClicked: AppController.triggerAction("edit_location")
                     }
 
                     // Keep the prime folder in sight, or the folder Alt+Up points at
@@ -568,7 +568,7 @@ Kirigami.ApplicationWindow {
                         let x = contentWidth
                         for (let i = 0; i < crumbRow.children.length; i++) {
                             const crumb = crumbRow.children[i]
-                            if (crumb.modelData !== undefined && crumb.modelData.path === appController.pendingPath)
+                            if (crumb.modelData !== undefined && crumb.modelData.path === AppController.pendingPath)
                                 x = crumb.x + crumb.width
                         }
                         contentX = Math.max(0, Math.min(contentWidth - width, x - width))
@@ -576,7 +576,7 @@ Kirigami.ApplicationWindow {
                     onContentWidthChanged: Qt.callLater(reveal)
                     onWidthChanged: Qt.callLater(reveal)
                     Connections {
-                        target: appController
+                        target: AppController
                         function onPendingPathChanged() { Qt.callLater(crumbFlick.reveal) }
                     }
 
@@ -586,7 +586,7 @@ Kirigami.ApplicationWindow {
                         spacing: 2
 
                         Repeater {
-                            model: appController.breadcrumbs
+                            model: AppController.breadcrumbs
 
                             delegate: Row {
                                 required property var modelData
@@ -608,9 +608,9 @@ Kirigami.ApplicationWindow {
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: modelData.label === "/" ? "Root" : modelData.label
                                     icon.name: modelData.label === "/" ? "drive-harddisk" : ""
-                                    font.bold: index === appController.breadcrumbs.length - 1
+                                    font.bold: index === AppController.breadcrumbs.length - 1
                                     // Alt+Up points here; Enter makes it the prime folder
-                                    readonly property bool navCursor: appController.pendingPath === modelData.path
+                                    readonly property bool navCursor: AppController.pendingPath === modelData.path
                                     readonly property bool isCrumb: true
 
                                     Rectangle {
@@ -624,7 +624,7 @@ Kirigami.ApplicationWindow {
                                     onClicked: {
                                         const targetPath = modelData.path
                                         Qt.callLater(function() {
-                                            appController.openDirectory(targetPath)
+                                            AppController.openDirectory(targetPath)
                                         })
                                     }
                                 }
@@ -641,7 +641,7 @@ Kirigami.ApplicationWindow {
                     onChosen: function(location) {
                         rootWin.restoreCanvasFocus()
                         Qt.callLater(function() {
-                            appController.openDirectory(location)
+                            AppController.openDirectory(location)
                         })
                     }
                     onCancelled: rootWin.restoreCanvasFocus()
@@ -670,10 +670,10 @@ Kirigami.ApplicationWindow {
                             const targetPath = pathTextField.text
                             rootWin.restoreCanvasFocus()
                             Qt.callLater(function() {
-                                appController.openDirectory(targetPath)
+                                AppController.openDirectory(targetPath)
                             })
                         } else {
-                            pathTextField.text = appController.rootPath
+                            pathTextField.text = AppController.rootPath
                             rootWin.editingPath = true
                             pathTextField.forceActiveFocus()
                             pathTextField.selectAll()
@@ -683,13 +683,13 @@ Kirigami.ApplicationWindow {
 
                 Kirigami.SearchField {
                     id: searchField
-                    visible: appController.viewMode === "overview"
+                    visible: AppController.viewMode === "overview"
                     Layout.preferredWidth: 200
                     placeholderText: "Filter photos…"
                     delaySearch: false
                     onTextChanged: {
-                        if (text !== appController.searchQuery) {
-                            appController.setSearchQuery(text)
+                        if (text !== AppController.searchQuery) {
+                            AppController.setSearchQuery(text)
                         }
                     }
                     Keys.onEscapePressed: {
@@ -703,7 +703,7 @@ Kirigami.ApplicationWindow {
 
                 // Zoom of the whole view, and next to it the extra factor for images
                 RowLayout {
-                    visible: appController.viewMode === "overview"
+                    visible: AppController.viewMode === "overview"
                     spacing: Kirigami.Units.smallSpacing
 
                     Kirigami.Icon {
@@ -787,11 +787,11 @@ Kirigami.ApplicationWindow {
         readonly property int shownBottom: Math.round(paneResizer.bottomHeight)
 
         function focusedPane() {
-            if (appController.treeFocused)
+            if (AppController.treeFocused)
                 return "tree"
-            if (appController.pendingPath.length > 0)
+            if (AppController.pendingPath.length > 0)
                 return "location"
-            const widget = (keyNav ? keyNav.focusItem : null) || rootWin.activeFocusItem
+            const widget = KeyNav.focusItem || rootWin.activeFocusItem
             for (let item = widget; item; item = item.parent) {
                 if (item === locationBar)
                     return "location"
@@ -815,8 +815,8 @@ Kirigami.ApplicationWindow {
             id: paneResizer
             panes: ({ location: locationBar, tree: fileTreeSidebar, main: mainViews,
                       map: overviewPage.minimapItem, status: statusBar })
-            treeShown: appController.treeVisible
-            mapShown: appController.viewMode === "overview"
+            treeShown: AppController.treeVisible
+            mapShown: AppController.viewMode === "overview"
             rowWidth: canvasStage.width
             columnHeight: canvasStage.height + locationBar.height + statusBar.height
             naturalTop: locationBar.naturalHeight
@@ -837,12 +837,12 @@ Kirigami.ApplicationWindow {
                 readonly property bool navContainer: true
                 // Eases between zoom steps; follows the fingers during a pinch
                 property real pinchZoom: 0
-                property real zoom: pinchZoom > 0 ? pinchZoom : appController.treeZoom
+                property real zoom: pinchZoom > 0 ? pinchZoom : AppController.treeZoom
                 Behavior on zoom {
                     enabled: !treePinch.active
                     NumberAnimation { duration: Kirigami.Units.longDuration; easing.type: Easing.OutCubic }
                 }
-                visible: appController.treeVisible
+                visible: AppController.treeVisible
                 height: parent.height
                 width: visible ? Math.min(mainPage.shownTree, parent.width - 220) : 0
                 Kirigami.Theme.colorSet: Kirigami.Theme.View
@@ -857,7 +857,7 @@ Kirigami.ApplicationWindow {
                         if (active) {
                             startZoom = fileTreeSidebar.zoom
                         } else if (fileTreeSidebar.pinchZoom > 0) {
-                            appController.setViewZoom(true, overviewPage.nearestZoom(
+                            AppController.setViewZoom(true, overviewPage.nearestZoom(
                                                                                  fileTreeSidebar.pinchZoom))
                             fileTreeSidebar.pinchZoom = 0
                         }
@@ -875,9 +875,9 @@ Kirigami.ApplicationWindow {
                         text: "Open as Prime Folder"
                         icon.name: "folder-open"
                         onTriggered: {
-                            const p = appController.treeCurrentFolder()
-                            appController.setTreeFocused(false)
-                            Qt.callLater(function() { appController.openDirectory(p) })
+                            const p = AppController.treeCurrentFolder()
+                            AppController.setTreeFocused(false)
+                            Qt.callLater(function() { AppController.openDirectory(p) })
                         }
                     }
                     QQC2.MenuSeparator {}
@@ -923,7 +923,7 @@ Kirigami.ApplicationWindow {
                                 icon.name: "window-close"
                                 QQC2.ToolTip.visible: hovered || visualFocus
                                 QQC2.ToolTip.text: rootWin.sc("Close Panel", "toggle_tree")
-                                onClicked: appController.setTreeVisible(false)
+                                onClicked: AppController.setTreeVisible(false)
                             }
                         }
                     }
@@ -941,11 +941,11 @@ Kirigami.ApplicationWindow {
                             readonly property bool navList: true
                             clip: true
                             boundsBehavior: Flickable.StopAtBounds
-                            model: appController.treeModel
+                            model: AppController.treeModel
                             currentIndex: -1
 
                             function revealCurrent() {
-                                const row = appController.treeCurrentIndex
+                                const row = AppController.treeCurrentIndex
                                 if (visible && row >= 0 && row < count) {
                                     forceLayout()
                                     const from = contentY
@@ -970,14 +970,14 @@ Kirigami.ApplicationWindow {
                             Component.onCompleted: Qt.callLater(revealCurrent)
 
                             Connections {
-                                target: appController
+                                target: AppController
                                 function onTreeRevealRequested(row) {
                                     Qt.callLater(treeListView.revealCurrent)
                                 }
                             }
 
                             function openContextMenu() {
-                                const item = itemAtIndex(appController.treeCurrentIndex)
+                                const item = itemAtIndex(AppController.treeCurrentIndex)
                                 if (item)
                                     treeMenu.popup(item, item.width / 2, item.height)
                             }
@@ -995,9 +995,9 @@ Kirigami.ApplicationWindow {
 
                                 width: ListView.view.width
                                 focusPolicy: Qt.NoFocus
-                                highlighted: index === appController.treeCurrentIndex
+                                highlighted: index === AppController.treeCurrentIndex
                                 // Full strength only while the panel has the keyboard
-                                opacity: highlighted && !appController.treeFocused ? 0.6 : 1.0
+                                opacity: highlighted && !AppController.treeFocused ? 0.6 : 1.0
                                 readonly property real zoom: fileTreeSidebar.zoom
                                 readonly property real iconSize: Kirigami.Units.iconSizes.small * zoom
                                 font.pointSize: Kirigami.Theme.defaultFont.pointSize * zoom
@@ -1008,23 +1008,23 @@ Kirigami.ApplicationWindow {
                                                                    : Kirigami.Theme.textColor
 
                                 onClicked: {
-                                    appController.setTreeFocused(true)
+                                    AppController.setTreeFocused(true)
                                     canvasStage.forceActiveFocus()
                                     const r = index
-                                    Qt.callLater(function() { appController.treeClickRow(r) })
+                                    Qt.callLater(function() { AppController.treeClickRow(r) })
                                 }
                                 // Entering an entry hands the keyboard to that folder in the
                                 // main view (the chevron and Left / Right expand)
                                 onDoubleClicked: {
                                     const r = index
-                                    Qt.callLater(function() { appController.treeActivateRow(r) })
+                                    Qt.callLater(function() { AppController.treeActivateRow(r) })
                                 }
 
                                 TapHandler {
                                     acceptedButtons: Qt.RightButton
                                     onTapped: {
-                                        appController.setTreeFocused(true)
-                                        appController.treeSelectRow(treeRow.index)
+                                        AppController.setTreeFocused(true)
+                                        AppController.treeSelectRow(treeRow.index)
                                         treeMenu.popup()
                                     }
                                 }
@@ -1059,10 +1059,10 @@ Kirigami.ApplicationWindow {
                                             anchors.fill: parent
                                             enabled: treeRow.hasChildren
                                             onClicked: {
-                                                appController.setTreeFocused(true)
+                                                AppController.setTreeFocused(true)
                                                 canvasStage.forceActiveFocus()
                                                 const r = treeRow.index
-                                                Qt.callLater(function() { appController.treeToggleExpand(r) })
+                                                Qt.callLater(function() { AppController.treeToggleExpand(r) })
                                             }
                                         }
                                     }
@@ -1099,7 +1099,7 @@ Kirigami.ApplicationWindow {
 
                     KineticArea {
                         target: treeListView
-                        onZoomRequested: function(steps) { appController.zoomView(true, steps) }
+                        onZoomRequested: function(steps) { AppController.zoomView(true, steps) }
                     }
                     }
                 }
@@ -1107,7 +1107,7 @@ Kirigami.ApplicationWindow {
 
             Kirigami.Separator {
                 id: treeDivider
-                visible: appController.treeVisible
+                visible: AppController.treeVisible
                 x: fileTreeSidebar.width
                 width: visible ? implicitWidth : 0
                 height: parent.height
@@ -1116,7 +1116,7 @@ Kirigami.ApplicationWindow {
             PaneHandle {
                 resizer: paneResizer
                 divider: "tree"
-                visible: appController.treeVisible
+                visible: AppController.treeVisible
                 x: treeDivider.x - width / 2
                 width: grip
                 height: parent.height
@@ -1124,7 +1124,7 @@ Kirigami.ApplicationWindow {
             PaneHandle {
                 resizer: paneResizer
                 divider: "map"
-                visible: appController.viewMode === "overview"
+                visible: AppController.viewMode === "overview"
                 x: parent.width - overviewPage.minimapItem.width - width / 2
                 width: grip
                 height: parent.height
@@ -1154,22 +1154,22 @@ Kirigami.ApplicationWindow {
                     id: overviewPage
                     anchors.fill: parent
                     minimapWidth: mainPage.shownMap
-                    visible: appController.viewMode === "overview"
+                    visible: AppController.viewMode === "overview"
                     dropPath: rootWin.dropPath
                 }
 
                 PhotoViewerPage {
                     id: viewerPage
                     anchors.fill: parent
-                    visible: appController.viewMode === "viewer"
+                    visible: AppController.viewMode === "viewer"
                 }
             }
         }
 
         function openContextMenu() {
-            if (appController.treeFocused)
+            if (AppController.treeFocused)
                 treeListView.openContextMenu()
-            else if (appController.viewMode === "viewer")
+            else if (AppController.viewMode === "viewer")
                 viewerPage.openContextMenu()
             else
                 overviewPage.openContextMenu()
@@ -1190,7 +1190,7 @@ Kirigami.ApplicationWindow {
                 if (crumb && crumb.modelData !== undefined)
                     return crumb.modelData.path
             }
-            if (appController.viewMode !== "overview")
+            if (AppController.viewMode !== "overview")
                 return ""
             const o = overviewPage.mapFromItem(null, x, y)
             return overviewPage.dropTargetAt(o.x, o.y)
@@ -1231,11 +1231,11 @@ Kirigami.ApplicationWindow {
 
                 StatusText {
                     text: {
-                        let pos = appController.totalPhotos > 0
-                                  ? (appController.currentIndex + 1) + " / " + appController.totalPhotos
+                        let pos = AppController.totalPhotos > 0
+                                  ? (AppController.currentIndex + 1) + " / " + AppController.totalPhotos
                                   : "0 photos"
-                        if (appController.selectedCount > 1)
-                            return pos + " (" + appController.selectedCount + " selected)"
+                        if (AppController.selectedCount > 1)
+                            return pos + " (" + AppController.selectedCount + " selected)"
                         return pos
                     }
                     font.family: "monospace"
@@ -1246,8 +1246,8 @@ Kirigami.ApplicationWindow {
                 // Buffering bar while any folder is still being listed
                 // Always there, greyed out when idle, so the text beside it never moves
                 QQC2.ProgressBar {
-                    enabled: appController.loading
-                    indeterminate: appController.loading
+                    enabled: AppController.loading
+                    indeterminate: AppController.loading
                     value: 0
                     Layout.preferredWidth: Kirigami.Units.gridUnit * 7
                 }
@@ -1258,20 +1258,20 @@ Kirigami.ApplicationWindow {
                     font.family: "monospace"
                     font.pointSize: Kirigami.Theme.smallFont.pointSize
                     text: {
-                        if (appController.pendingPath.length > 0)
-                            return appController.pendingPath + "  (Left/Right to move, Enter to open, Esc to cancel)"
-                        if (appController.cursorFolderPath.length > 0 && appController.cursorPhotoIndex < 0)
-                            return appController.cursorFolderPath + "  (folder)"
-                        if (appController.currentIndex < 0)
-                            return appController.rootPath
-                        let rel = appController.currentRelFolder === "."
-                                  ? "./" + appController.currentFileName
-                                  : appController.currentRelFolder + "/" + appController.currentFileName
-                        let dims = (appController.currentImageWidth > 0 && appController.currentImageHeight > 0)
-                                   ? "  •  " + appController.currentImageWidth + "×" + appController.currentImageHeight + " px"
+                        if (AppController.pendingPath.length > 0)
+                            return AppController.pendingPath + "  (Left/Right to move, Enter to open, Esc to cancel)"
+                        if (AppController.cursorFolderPath.length > 0 && AppController.cursorPhotoIndex < 0)
+                            return AppController.cursorFolderPath + "  (folder)"
+                        if (AppController.currentIndex < 0)
+                            return AppController.rootPath
+                        let rel = AppController.currentRelFolder === "."
+                                  ? "./" + AppController.currentFileName
+                                  : AppController.currentRelFolder + "/" + AppController.currentFileName
+                        let dims = (AppController.currentImageWidth > 0 && AppController.currentImageHeight > 0)
+                                   ? "  •  " + AppController.currentImageWidth + "×" + AppController.currentImageHeight + " px"
                                    : ""
-                        let sz = appController.currentFileSizeText.length > 0
-                                 ? "  •  " + appController.currentFileSizeText
+                        let sz = AppController.currentFileSizeText.length > 0
+                                 ? "  •  " + AppController.currentFileSizeText
                                  : ""
                         return rel + dims + sz
                     }
@@ -1280,7 +1280,7 @@ Kirigami.ApplicationWindow {
                 StatusText {
                     font.pointSize: Kirigami.Theme.smallFont.pointSize
                     color: Kirigami.Theme.disabledTextColor
-                    text: appController.viewMode === "overview"
+                    text: AppController.viewMode === "overview"
                           ? [rootWin.sc("Folders", "toggle_tree"), "Alt: Accelerators",
                              "Drag/Shift+Arrows: Select"].join(" • ")
                           : [rootWin.sc("Zoom Fit", "zoom_fit"), rootWin.sc("Overview", "close_viewer"),

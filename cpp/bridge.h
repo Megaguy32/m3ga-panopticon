@@ -1,5 +1,10 @@
 #pragma once
 
+#include <QtQml/qqmlregistration.h>
+
+class QQmlEngine;
+class QJSEngine;
+
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -126,77 +131,83 @@ private:
 
 class BridgeController : public QObject {
     Q_OBJECT
+    QML_NAMED_ELEMENT(AppController)
+    QML_SINGLETON
 
-    Q_PROPERTY(QObject *rowModel READ rowModel CONSTANT)
-    Q_PROPERTY(QObject *treeModel READ treeModel CONSTANT)
+    Q_PROPERTY(QObject *rowModel READ rowModel CONSTANT FINAL)
+    Q_PROPERTY(QObject *treeModel READ treeModel CONSTANT FINAL)
 
-    Q_PROPERTY(QString rootPath READ rootPath NOTIFY rootPathChanged)
-    Q_PROPERTY(QString rootName READ rootName NOTIFY rootPathChanged)
-    Q_PROPERTY(QString searchQuery READ searchQuery NOTIFY statsChanged)
-    Q_PROPERTY(bool canGoUp READ canGoUp NOTIFY rootPathChanged)
-    Q_PROPERTY(bool canGoBack READ canGoBack NOTIFY rootPathChanged)
-    Q_PROPERTY(bool canGoForward READ canGoForward NOTIFY rootPathChanged)
-    Q_PROPERTY(QVariantList breadcrumbs READ breadcrumbs NOTIFY rootPathChanged)
+    Q_PROPERTY(QString rootPath READ rootPath NOTIFY rootPathChanged FINAL)
+    Q_PROPERTY(QString rootName READ rootName NOTIFY rootPathChanged FINAL)
+    Q_PROPERTY(QString searchQuery READ searchQuery NOTIFY statsChanged FINAL)
+    Q_PROPERTY(bool canGoUp READ canGoUp NOTIFY rootPathChanged FINAL)
+    Q_PROPERTY(bool canGoBack READ canGoBack NOTIFY rootPathChanged FINAL)
+    Q_PROPERTY(bool canGoForward READ canGoForward NOTIFY rootPathChanged FINAL)
+    Q_PROPERTY(QVariantList breadcrumbs READ breadcrumbs NOTIFY rootPathChanged FINAL)
 
-    Q_PROPERTY(QString viewMode READ viewMode NOTIFY viewModeChanged)
-    Q_PROPERTY(bool recursive READ recursive NOTIFY statsChanged)
-    Q_PROPERTY(bool showEmptyFolders READ showEmptyFolders NOTIFY statsChanged)
-    Q_PROPERTY(int totalPhotos READ totalPhotos NOTIFY statsChanged)
-    Q_PROPERTY(int totalSections READ totalSections NOTIFY statsChanged)
+    Q_PROPERTY(QString viewMode READ viewMode NOTIFY viewModeChanged FINAL)
+    Q_PROPERTY(bool recursive READ recursive NOTIFY statsChanged FINAL)
+    Q_PROPERTY(bool showEmptyFolders READ showEmptyFolders NOTIFY statsChanged FINAL)
+    Q_PROPERTY(int totalPhotos READ totalPhotos NOTIFY statsChanged FINAL)
+    Q_PROPERTY(int totalSections READ totalSections NOTIFY statsChanged FINAL)
 
-    Q_PROPERTY(int cellSize READ cellSize NOTIFY gridConfigChanged)
+    Q_PROPERTY(int cellSize READ cellSize NOTIFY gridConfigChanged FINAL)
     // Thumbnail size before the view zoom; cellSize is the product of the two
-    Q_PROPERTY(int imageSize READ imageSize NOTIFY gridConfigChanged)
-    Q_PROPERTY(double overviewZoom READ overviewZoom NOTIFY viewZoomChanged)
-    Q_PROPERTY(double treeZoom READ treeZoom NOTIFY viewZoomChanged)
-    Q_PROPERTY(bool dragIncludesFolders READ dragIncludesFolders NOTIFY settingsChanged)
-    Q_PROPERTY(int columns READ columns NOTIFY gridConfigChanged)
+    Q_PROPERTY(int imageSize READ imageSize NOTIFY gridConfigChanged FINAL)
+    Q_PROPERTY(double overviewZoom READ overviewZoom NOTIFY viewZoomChanged FINAL)
+    Q_PROPERTY(double treeZoom READ treeZoom NOTIFY viewZoomChanged FINAL)
+    Q_PROPERTY(bool dragIncludesFolders READ dragIncludesFolders NOTIFY settingsChanged FINAL)
+    Q_PROPERTY(int columns READ columns NOTIFY gridConfigChanged FINAL)
 
-    Q_PROPERTY(int currentIndex READ currentIndex NOTIFY currentIndexChanged)
-    Q_PROPERTY(int cursorPhotoIndex READ cursorPhotoIndex NOTIFY selectionChanged)
-    Q_PROPERTY(QString cursorFolderPath READ cursorFolderPath NOTIFY selectionChanged)
-    Q_PROPERTY(int selectedCount READ selectedCount NOTIFY selectionChanged)
-    Q_PROPERTY(int selectionRevision READ selectionRevision NOTIFY selectionChanged)
-    Q_PROPERTY(int minimapRevision READ minimapRevision NOTIFY minimapChanged)
+    Q_PROPERTY(int currentIndex READ currentIndex NOTIFY currentIndexChanged FINAL)
+    Q_PROPERTY(int cursorPhotoIndex READ cursorPhotoIndex NOTIFY selectionChanged FINAL)
+    Q_PROPERTY(QString cursorFolderPath READ cursorFolderPath NOTIFY selectionChanged FINAL)
+    Q_PROPERTY(int selectedCount READ selectedCount NOTIFY selectionChanged FINAL)
+    Q_PROPERTY(int selectionRevision READ selectionRevision NOTIFY selectionChanged FINAL)
+    Q_PROPERTY(int minimapRevision READ minimapRevision NOTIFY minimapChanged FINAL)
 
-    Q_PROPERTY(bool clearedBannerVisible READ clearedBannerVisible NOTIFY selectionChanged)
-    Q_PROPERTY(int clearedSelectionCount READ clearedSelectionCount NOTIFY selectionChanged)
-    Q_PROPERTY(bool showClearSelectionBanner READ showClearSelectionBanner WRITE setShowClearSelectionBanner NOTIFY settingsChanged)
+    Q_PROPERTY(bool clearedBannerVisible READ clearedBannerVisible NOTIFY selectionChanged FINAL)
+    Q_PROPERTY(int clearedSelectionCount READ clearedSelectionCount NOTIFY selectionChanged FINAL)
+    Q_PROPERTY(bool showClearSelectionBanner READ showClearSelectionBanner WRITE setShowClearSelectionBanner NOTIFY settingsChanged FINAL)
 
-    Q_PROPERTY(bool treeVisible READ treeVisible WRITE setTreeVisible NOTIFY treeStateChanged)
-    Q_PROPERTY(bool treeFocused READ treeFocused WRITE setTreeFocused NOTIFY treeStateChanged)
-    Q_PROPERTY(int treeCurrentIndex READ treeCurrentIndex NOTIFY treeStateChanged)
+    Q_PROPERTY(bool treeVisible READ treeVisible WRITE setTreeVisible NOTIFY treeStateChanged FINAL)
+    Q_PROPERTY(bool treeFocused READ treeFocused WRITE setTreeFocused NOTIFY treeStateChanged FINAL)
+    Q_PROPERTY(int treeCurrentIndex READ treeCurrentIndex NOTIFY treeStateChanged FINAL)
 
-    Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
-    Q_PROPERTY(bool showHidden READ showHidden NOTIFY statsChanged)
-    Q_PROPERTY(QStringList recentLocations READ recentLocations NOTIFY rootPathChanged)
+    Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged FINAL)
+    Q_PROPERTY(bool showHidden READ showHidden NOTIFY statsChanged FINAL)
+    Q_PROPERTY(QStringList recentLocations READ recentLocations NOTIFY rootPathChanged FINAL)
     // Characters taken by Alt shortcuts, which button accelerators must avoid
-    Q_PROPERTY(QStringList reservedAccelerators READ reservedAccelerators NOTIFY shortcutsChanged)
-    Q_PROPERTY(bool inAggregate READ inAggregate NOTIFY rootPathChanged)
-    Q_PROPERTY(QString pendingPath READ pendingPath NOTIFY pendingPathChanged)
-    Q_PROPERTY(bool treeTopIsFsRoot READ treeTopIsFsRoot NOTIFY treeStateChanged)
+    Q_PROPERTY(QStringList reservedAccelerators READ reservedAccelerators NOTIFY shortcutsChanged FINAL)
+    Q_PROPERTY(bool inAggregate READ inAggregate NOTIFY rootPathChanged FINAL)
+    Q_PROPERTY(QString pendingPath READ pendingPath NOTIFY pendingPathChanged FINAL)
+    Q_PROPERTY(bool treeTopIsFsRoot READ treeTopIsFsRoot NOTIFY treeStateChanged FINAL)
 
-    Q_PROPERTY(int shortcutRevision READ shortcutRevision NOTIFY shortcutsChanged)
+    Q_PROPERTY(int shortcutRevision READ shortcutRevision NOTIFY shortcutsChanged FINAL)
 
-    Q_PROPERTY(bool hasClipboardFiles READ hasClipboardFiles NOTIFY clipboardChanged)
+    Q_PROPERTY(bool hasClipboardFiles READ hasClipboardFiles NOTIFY clipboardChanged FINAL)
 
-    Q_PROPERTY(QString currentFileName READ currentFileName NOTIFY currentIndexChanged)
-    Q_PROPERTY(QString currentFilePath READ currentFilePath NOTIFY currentIndexChanged)
-    Q_PROPERTY(QString currentRelFolder READ currentRelFolder NOTIFY currentIndexChanged)
-    Q_PROPERTY(QString currentFolderPath READ currentFolderPath NOTIFY currentIndexChanged)
-    Q_PROPERTY(QString currentFullUrl READ currentFullUrl NOTIFY currentIndexChanged)
-    Q_PROPERTY(QString currentFileSizeText READ currentFileSizeText NOTIFY currentIndexChanged)
-    Q_PROPERTY(int currentImageWidth READ currentImageWidth NOTIFY currentIndexChanged)
-    Q_PROPERTY(int currentImageHeight READ currentImageHeight NOTIFY currentIndexChanged)
+    Q_PROPERTY(QString currentFileName READ currentFileName NOTIFY currentIndexChanged FINAL)
+    Q_PROPERTY(QString currentFilePath READ currentFilePath NOTIFY currentIndexChanged FINAL)
+    Q_PROPERTY(QString currentRelFolder READ currentRelFolder NOTIFY currentIndexChanged FINAL)
+    Q_PROPERTY(QString currentFolderPath READ currentFolderPath NOTIFY currentIndexChanged FINAL)
+    Q_PROPERTY(QString currentFullUrl READ currentFullUrl NOTIFY currentIndexChanged FINAL)
+    Q_PROPERTY(QString currentFileSizeText READ currentFileSizeText NOTIFY currentIndexChanged FINAL)
+    Q_PROPERTY(int currentImageWidth READ currentImageWidth NOTIFY currentIndexChanged FINAL)
+    Q_PROPERTY(int currentImageHeight READ currentImageHeight NOTIFY currentIndexChanged FINAL)
 
-    Q_PROPERTY(QString zoomMode READ zoomMode NOTIFY zoomChanged)
-    Q_PROPERTY(double zoomFactor READ zoomFactor NOTIFY zoomChanged)
-    Q_PROPERTY(int zoomPercent READ zoomPercent NOTIFY zoomChanged)
-    Q_PROPERTY(double panNormX READ panNormX NOTIFY panChanged)
-    Q_PROPERTY(double panNormY READ panNormY NOTIFY panChanged)
-    Q_PROPERTY(bool showPixelGrid READ showPixelGrid NOTIFY pixelGridChanged)
+    Q_PROPERTY(QString zoomMode READ zoomMode NOTIFY zoomChanged FINAL)
+    Q_PROPERTY(double zoomFactor READ zoomFactor NOTIFY zoomChanged FINAL)
+    Q_PROPERTY(int zoomPercent READ zoomPercent NOTIFY zoomChanged FINAL)
+    Q_PROPERTY(double panNormX READ panNormX NOTIFY panChanged FINAL)
+    Q_PROPERTY(double panNormY READ panNormY NOTIFY panChanged FINAL)
+    Q_PROPERTY(bool showPixelGrid READ showPixelGrid NOTIFY pixelGridChanged FINAL)
 
 public:
+    // The one instance, for QML
+    static BridgeController *create(QQmlEngine *, QJSEngine *);
+    static inline BridgeController *s_instance = nullptr;
+
     BridgeController(
         AppCore *core,
         std::shared_ptr<LastFullImageCache> fullCache,

@@ -42,17 +42,17 @@ Item {
     property string lastMiddle: "main"
 
     Component.onCompleted: {
-        treeWidth = appController.viewSetting("treeWidth", treeWidth)
-        mapWidth = appController.viewSetting("mapWidth", mapWidth)
-        topSize = appController.viewSetting("topHeight", 0)
-        bottomSize = appController.viewSetting("bottomHeight", 0)
+        treeWidth = AppController.viewSetting("treeWidth", treeWidth)
+        mapWidth = AppController.viewSetting("mapWidth", mapWidth)
+        topSize = AppController.viewSetting("topHeight", 0)
+        bottomSize = AppController.viewSetting("bottomHeight", 0)
     }
 
     function save() {
-        appController.saveViewSetting("treeWidth", treeWidth)
-        appController.saveViewSetting("mapWidth", mapWidth)
-        appController.saveViewSetting("topHeight", topSize)
-        appController.saveViewSetting("bottomHeight", bottomSize)
+        AppController.saveViewSetting("treeWidth", treeWidth)
+        AppController.saveViewSetting("mapWidth", mapWidth)
+        AppController.saveViewSetting("topHeight", topSize)
+        AppController.saveViewSetting("bottomHeight", bottomSize)
     }
 
     function setActive(on) {

@@ -12,7 +12,7 @@ Item {
 
     // "Label (shortcut)", following whatever is configured in the shortcuts dialog
     function sc(label, name) {
-        const keys = appController.shortcutRevision >= 0 ? appController.shortcutLabel(name) : ""
+        const keys = AppController.shortcutRevision >= 0 ? AppController.shortcutLabel(name) : ""
         return keys.length > 0 ? label + " (" + keys + ")" : label
     }
 
@@ -23,10 +23,10 @@ Item {
 
     readonly property int nativeWidth: photoImage.implicitWidth > 0
                                        ? photoImage.implicitWidth
-                                       : Math.max(1, appController.currentImageWidth)
+                                       : Math.max(1, AppController.currentImageWidth)
     readonly property int nativeHeight: photoImage.implicitHeight > 0
                                         ? photoImage.implicitHeight
-                                        : Math.max(1, appController.currentImageHeight)
+                                        : Math.max(1, AppController.currentImageHeight)
 
     readonly property real fitScale: {
         let vw = Math.max(1, viewerRoot.width)
@@ -34,8 +34,8 @@ Item {
         return Math.min(vw / nativeWidth, vh / nativeHeight)
     }
 
-    readonly property real effectiveScale: appController.zoomMode === "explicit"
-                                           ? appController.zoomFactor
+    readonly property real effectiveScale: AppController.zoomMode === "explicit"
+                                           ? AppController.zoomFactor
                                            : fitScale
 
     readonly property int effectivePercent: Math.max(1, Math.round(effectiveScale * 100))
@@ -47,7 +47,7 @@ Item {
         if (scaledWidth <= viewerRoot.width) {
             return Math.round((viewerRoot.width - scaledWidth) * 0.5)
         }
-        let rawX = viewerRoot.width * 0.5 - appController.panNormX * scaledWidth
+        let rawX = viewerRoot.width * 0.5 - AppController.panNormX * scaledWidth
         return Math.round(Math.max(viewerRoot.width - scaledWidth, Math.min(0, rawX)))
     }
 
@@ -55,12 +55,12 @@ Item {
         if (scaledHeight <= viewerRoot.height) {
             return Math.round((viewerRoot.height - scaledHeight) * 0.5)
         }
-        let rawY = viewerRoot.height * 0.5 - appController.panNormY * scaledHeight
+        let rawY = viewerRoot.height * 0.5 - AppController.panNormY * scaledHeight
         return Math.round(Math.max(viewerRoot.height - scaledHeight, Math.min(0, rawY)))
     }
 
     Connections {
-        target: appController
+        target: AppController
         function onViewerZoomStepRequested(multiplier) {
             viewerRoot.zoomStep(multiplier > 1 ? 1 : -1, viewerRoot.width * 0.5, viewerRoot.height * 0.5)
         }
@@ -86,7 +86,7 @@ Item {
         let ny = scaledHeight > viewerRoot.height
                  ? clampNormForAxis((viewerRoot.height * 0.5 - newImgY) / scaledHeight, viewerRoot.height, scaledHeight)
                  : 0.5
-        appController.setPanNorm(nx, ny)
+        AppController.setPanNorm(nx, ny)
     }
 
     function zoomAroundPoint(multiplier, anchorX, anchorY) {
@@ -97,9 +97,9 @@ Item {
         let u = oldScaledW > 0 ? Math.max(0.0, Math.min(1.0, (anchorX - imageScreenX) / oldScaledW)) : 0.5
         let v = oldScaledH > 0 ? Math.max(0.0, Math.min(1.0, (anchorY - imageScreenY) / oldScaledH)) : 0.5
 
-        appController.stepZoom(oldScale, multiplier)
+        AppController.stepZoom(oldScale, multiplier)
 
-        let newScale = appController.zoomFactor
+        let newScale = AppController.zoomFactor
         let newScaledW = nativeWidth * newScale
         let newScaledH = nativeHeight * newScale
 
@@ -108,7 +108,7 @@ Item {
 
         let nx = clampNormForAxis((viewerRoot.width * 0.5 - desiredImgX) / newScaledW, viewerRoot.width, newScaledW)
         let ny = clampNormForAxis((viewerRoot.height * 0.5 - desiredImgY) / newScaledH, viewerRoot.height, newScaledH)
-        appController.setPanNorm(nx, ny)
+        AppController.setPanNorm(nx, ny)
     }
 
     // ── Touchpad / Touchscreen Gestures ──────────────────────────────────────
@@ -118,10 +118,10 @@ Item {
         const oldH = nativeHeight * effectiveScale
         const u = oldW > 0 ? Math.max(0, Math.min(1, (anchorX - imageScreenX) / oldW)) : 0.5
         const v = oldH > 0 ? Math.max(0, Math.min(1, (anchorY - imageScreenY) / oldH)) : 0.5
-        appController.setZoomRaw(scale)
+        AppController.setZoomRaw(scale)
         const w = nativeWidth * scale
         const h = nativeHeight * scale
-        appController.setPanNorm(
+        AppController.setPanNorm(
             clampNormForAxis((width * 0.5 - (anchorX - u * w)) / w, width, w),
             clampNormForAxis((height * 0.5 - (anchorY - v * h)) / h, height, h))
     }
@@ -203,9 +203,9 @@ Item {
         easing.type: Easing.OutCubic
         onFinished: {
             if (toFit)
-                appController.resetZoomToFit()
+                AppController.resetZoomToFit()
             else
-                appController.setExplicitZoom(to)
+                AppController.setExplicitZoom(to)
         }
     }
 
@@ -255,9 +255,9 @@ Item {
         if (Math.abs(swipeDistance) > Kirigami.Units.gridUnit * 5) {
             swipeDone = true
             if (swipeDistance > 0)
-                appController.moveLeft(0)
+                AppController.moveLeft(0)
             else
-                appController.moveRight(0)
+                AppController.moveRight(0)
         }
     }
 
@@ -274,7 +274,7 @@ Item {
             hoveredHexSwatch = ""
             return
         }
-        let hex = appController.samplePixelColor(px, py)
+        let hex = AppController.samplePixelColor(px, py)
         hoveredHexSwatch = hex.length >= 7 ? hex.slice(0, 7) : ""
         hoveredPixelInfo = hex.length > 0
                            ? "(" + px + ", " + py + ") " + hex
@@ -286,28 +286,28 @@ Item {
         QQC2.MenuItem {
             text: viewerRoot.sc("Copy File", "copy_files")
             icon.name: "edit-copy"
-            onTriggered: appController.copySelectedFiles()
+            onTriggered: AppController.copySelectedFiles()
         }
         QQC2.MenuItem {
             text: viewerRoot.sc("Copy Image Pixels", "copy_image")
             icon.name: "image-x-generic"
-            onTriggered: appController.copyImage()
+            onTriggered: AppController.copyImage()
         }
         QQC2.MenuItem {
             text: viewerRoot.sc("Copy File Location", "copy_location")
             icon.name: "edit-copy-path"
-            onTriggered: appController.copyFileLocation()
+            onTriggered: AppController.copyFileLocation()
         }
         QQC2.MenuItem {
             text: viewerRoot.sc("Cut", "cut_files")
             icon.name: "edit-cut"
-            onTriggered: appController.cutSelectedFiles()
+            onTriggered: AppController.cutSelectedFiles()
         }
         QQC2.MenuItem {
             text: viewerRoot.sc("Paste", "paste_files")
             icon.name: "edit-paste"
-            enabled: appController.hasClipboardFiles
-            onTriggered: Qt.callLater(function() { appController.pasteFiles() })
+            enabled: AppController.hasClipboardFiles
+            onTriggered: Qt.callLater(function() { AppController.pasteFiles() })
         }
         QQC2.MenuSeparator {}
         ActionItem { command: "open_with" }
@@ -322,26 +322,26 @@ Item {
         QQC2.MenuItem {
             text: viewerRoot.sc("Fit to Window", "zoom_fit")
             icon.name: "zoom-fit-best"
-            onTriggered: appController.resetZoomToFit()
+            onTriggered: AppController.resetZoomToFit()
         }
         QQC2.MenuItem {
             text: viewerRoot.sc("100% Native Pixels", "zoom_100")
             icon.name: "zoom-original"
-            onTriggered: appController.setExplicitZoom(1.0)
+            onTriggered: AppController.setExplicitZoom(1.0)
         }
         QQC2.MenuItem {
             text: viewerRoot.sc("200% Locked", "zoom_200")
-            onTriggered: appController.setExplicitZoom(2.0)
+            onTriggered: AppController.setExplicitZoom(2.0)
         }
         QQC2.MenuItem {
             text: viewerRoot.sc("800% Pixel Level", "zoom_800")
-            onTriggered: appController.setExplicitZoom(8.0)
+            onTriggered: AppController.setExplicitZoom(8.0)
         }
         QQC2.MenuSeparator {}
         QQC2.MenuItem {
             text: viewerRoot.sc("Return to Overview", "close_viewer")
             icon.name: "view-grid"
-            onTriggered: Qt.callLater(function() { appController.closeViewer() })
+            onTriggered: Qt.callLater(function() { AppController.closeViewer() })
         }
     }
 
@@ -403,7 +403,7 @@ Item {
     Image {
         id: photoImage
         objectName: "viewerPhotoImage"
-        source: viewerRoot.visible ? appController.currentFullUrl : ""
+        source: viewerRoot.visible ? AppController.currentFullUrl : ""
         asynchronous: false
         cache: false
         smooth: false
@@ -425,7 +425,7 @@ Item {
     Canvas {
         id: gridOverlay
         anchors.fill: parent
-        visible: viewerRoot.visible && appController.showPixelGrid && viewerRoot.effectiveScale >= 6.0
+        visible: viewerRoot.visible && AppController.showPixelGrid && viewerRoot.effectiveScale >= 6.0
         antialiasing: false
         smooth: false
 
@@ -489,7 +489,7 @@ Item {
         property real lastY: 0
 
         onPressed: function(mouse) {
-            appController.setTreeFocused(false)
+            AppController.setTreeFocused(false)
             if (mouse.button === Qt.RightButton) {
                 viewerContextMenu.popup()
                 return
@@ -518,7 +518,7 @@ Item {
             if (mouse.button !== Qt.LeftButton)
                 return
             Qt.callLater(function() {
-                appController.closeViewer()
+                AppController.closeViewer()
             })
         }
 
@@ -552,7 +552,7 @@ Item {
         radius: Kirigami.Units.cornerRadius
         color: Qt.rgba(0.11, 0.13, 0.16, 0.88)
         border.width: 1
-        border.color: appController.zoomMode === "explicit"
+        border.color: AppController.zoomMode === "explicit"
                       ? Kirigami.Theme.highlightColor
                       : Qt.rgba(1, 1, 1, 0.18)
         shadow.size: 10
@@ -568,7 +568,7 @@ Item {
             spacing: Kirigami.Units.mediumSpacing
 
             Kirigami.Icon {
-                source: appController.zoomMode === "explicit" ? "object-locked" : "zoom-fit-best"
+                source: AppController.zoomMode === "explicit" ? "object-locked" : "zoom-fit-best"
                 color: "#eff0f1"
                 isMask: false
                 Layout.preferredWidth: Kirigami.Units.iconSizes.small
@@ -576,10 +576,10 @@ Item {
             }
 
             QQC2.Label {
-                text: appController.zoomMode === "explicit"
+                text: AppController.zoomMode === "explicit"
                       ? viewerRoot.effectivePercent + "% Locked"
                       : "Fit (" + viewerRoot.effectivePercent + "%)"
-                color: appController.zoomMode === "explicit" ? "#6ec6ff" : "#eff0f1"
+                color: AppController.zoomMode === "explicit" ? "#6ec6ff" : "#eff0f1"
                 font.family: "monospace"
                 font.pixelSize: 12
                 font.bold: true

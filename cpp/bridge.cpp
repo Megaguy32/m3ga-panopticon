@@ -70,8 +70,6 @@
 using WriteStrFn = void (*)(void *ctx, const uint8_t *ptr, size_t len);
 
 extern "C" {
-size_t rust_qml_file_count();
-void rust_qml_file(size_t idx, WriteStrFn cb, void *name_ctx, void *source_ctx);
 void rust_core_add_ext(void *cfg_ptr, const uint8_t *ptr, size_t len);
 void *rust_core_create_from_cfg(void *cfg_ptr);
 void rust_core_destroy(void *core_ptr);
@@ -1122,6 +1120,11 @@ void FolderTreeModel::sync() {
 
 // ── BridgeController Implementation ──────────────────────────────────────────
 
+BridgeController *BridgeController::create(QQmlEngine *, QJSEngine *) {
+    QJSEngine::setObjectOwnership(s_instance, QJSEngine::CppOwnership);
+    return s_instance;
+}
+
 BridgeController::BridgeController(
     AppCore *core,
     std::shared_ptr<LastFullImageCache> fullCache,
@@ -1135,6 +1138,7 @@ BridgeController::BridgeController(
       m_treeModel(new FolderTreeModel(core, this)),
       m_fullCache(std::move(fullCache)),
       m_clearThumbsFn(std::move(clearThumbsFn)) {
+    s_instance = this;
     // Load persisted user preferences from QSettings
     QSettings settings(QStringLiteral("KDE"), QStringLiteral("photos-overview"));
     const bool showBanner = settings.value(QStringLiteral("showClearSelectionBanner"), true).toBool();
@@ -3664,23 +3668,6 @@ extern "C" int cpp_run_kirigami_app(
     auto *core = static_cast<AppCore *>(rust_core_create_from_cfg(init_cfg));
     CoreGuard coreGuard(core);
 
-    QTemporaryDir qmlDir;
-    if (!qmlDir.isValid()) {
-        fprintf(stderr, "Error: Failed to create temporary QML runtime directory.\n");
-        return 1;
-    }
-    for (size_t i = 0; i < rust_qml_file_count(); ++i) {
-        QString name;
-        QString source;
-        rust_qml_file(i, &write_qstring, &name, &source);
-        QFile f(qmlDir.filePath(name));
-        const QByteArray bytes = source.toUtf8();
-        if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) || f.write(bytes) != bytes.size()) {
-            fprintf(stderr, "Error: Failed to unpack embedded QML files.\n");
-            return 1;
-        }
-    }
-
     auto thumbCache = std::make_shared<ThumbLruCache>();
     auto fullCache = std::make_shared<LastFullImageCache>();
 
@@ -3689,17 +3676,15 @@ extern "C" int cpp_run_kirigami_app(
         [thumbCache](const QString &path) { return thumbCache->any(path); }
     );
 
-    qmlRegisterType<PhotoGrid>("PhotosOverview", 1, 0, "PhotoGrid");
-    qmlRegisterType<PhotoMinimap>("PhotosOverview", 1, 0, "PhotoMinimap");
     QQmlApplicationEngine engine;
     engine.addImageProvider(QStringLiteral("thumb"), new NearestThumbProvider(thumbCache));
     engine.addImageProvider(QStringLiteral("full"), new ExactFullProvider(fullCache));
-    engine.rootContext()->setContextProperty(QStringLiteral("appController"), &controller);
+    // QML reaches the controller and the navigator as the AppController and KeyNav singletons
+    KeyboardNavigator navigator(&controller);
+    controller.setNavigator(&navigator);
     // The navigator needs the window, which only exists once the QML has loaded.
-    engine.rootContext()->setContextProperty(QStringLiteral("keyNav"), nullptr);
 
-    const QUrl mainUrl = QUrl::fromLocalFile(qmlDir.filePath(QStringLiteral("Main.qml")));
-    engine.load(mainUrl);
+    engine.loadFromModule("org.kde.photosoverview", "Main");
     if (engine.rootObjects().isEmpty()) {
         fprintf(stderr, "Error: Failed to load Kirigami Main.qml.\n");
         return 1;
@@ -3712,8 +3697,7 @@ extern "C" int cpp_run_kirigami_app(
     }
 
     controller.setDialogParentWindow(win);
-    KeyboardNavigator navigator(win, &controller);
-    controller.setNavigator(&navigator);
+    navigator.setWindow(win);
     QObject::connect(&controller, &BridgeController::focusMainRequested, &navigator, [&] {
         navigator.focusMain();
     });
@@ -3721,7 +3705,6 @@ extern "C" int cpp_run_kirigami_app(
     if (self_test_mode) {
         rust_core_set_blocking(core, true);
     }
-    engine.rootContext()->setContextProperty(QStringLiteral("keyNav"), &navigator);
     WindowKeyFilter keyFilter(win, &controller, &navigator, &engine);
     win->installEventFilter(&keyFilter);
 

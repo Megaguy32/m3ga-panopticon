@@ -1,5 +1,7 @@
 #include "navigation.h"
 
+#include <QQmlEngine>
+
 #include <QCoreApplication>
 #include <QGuiApplication>
 #include <QAction>
@@ -56,13 +58,14 @@ bool readsBefore(const QQuickItem *a, const QQuickItem *b) {
 
 } // namespace
 
-KeyboardNavigator::KeyboardNavigator(
-    QQuickWindow *window, BridgeController *controller, QObject *parent
-)
-    : QObject(parent), m_window(window), m_controller(controller) {
-    connect(window, &QWindow::widthChanged, this, &KeyboardNavigator::hideAccelerators);
-    connect(window, &QWindow::heightChanged, this, &KeyboardNavigator::hideAccelerators);
-    connect(window, &QWindow::activeChanged, this, &KeyboardNavigator::hideAccelerators);
+KeyboardNavigator *KeyboardNavigator::create(QQmlEngine *, QJSEngine *) {
+    QJSEngine::setObjectOwnership(s_instance, QJSEngine::CppOwnership);
+    return s_instance;
+}
+
+KeyboardNavigator::KeyboardNavigator(BridgeController *controller, QObject *parent)
+    : QObject(parent), m_controller(controller) {
+    s_instance = this;
     // A short delay keeps the tooltips from flashing during Alt+Arrow and friends.
     m_altDelay.setSingleShot(true);
     m_altDelay.setInterval(180);
@@ -85,7 +88,6 @@ KeyboardNavigator::KeyboardNavigator(
     connect(this, &KeyboardNavigator::focusItemChanged, this, &KeyboardNavigator::mainFocusedChanged);
     connect(controller, &BridgeController::treeStateChanged, this, &KeyboardNavigator::mainFocusedChanged);
     connect(controller, &BridgeController::pendingPathChanged, this, &KeyboardNavigator::mainFocusedChanged);
-    connect(window, &QQuickWindow::activeFocusItemChanged, this, &KeyboardNavigator::mainFocusedChanged);
 
     // The prime cursor overrides Tab focus: once it moves elsewhere, the focus
     // ring goes and Tab starts again from the cursor.
@@ -261,7 +263,20 @@ void KeyboardNavigator::setFocusItem(QQuickItem *item) {
     emit focusItemChanged();
 }
 
+// The window exists only once the QML has loaded, after the navigator
+void KeyboardNavigator::setWindow(QQuickWindow *window) {
+    m_window = window;
+    connect(window, &QWindow::widthChanged, this, &KeyboardNavigator::hideAccelerators);
+    connect(window, &QWindow::heightChanged, this, &KeyboardNavigator::hideAccelerators);
+    connect(window, &QWindow::activeChanged, this, &KeyboardNavigator::hideAccelerators);
+    connect(window, &QQuickWindow::activeFocusItemChanged, this, &KeyboardNavigator::mainFocusedChanged);
+    emit mainFocusedChanged();
+}
+
 bool KeyboardNavigator::mainFocused() const {
+    if (!m_window) {
+        return true;
+    }
     if (m_controller->treeFocused() || !m_controller->pendingPath().isEmpty()) {
         return false;
     }

@@ -6,10 +6,10 @@ QQC2.MenuItem {
     required property string command
 
     text: {
-        const keys = appController.shortcutRevision >= 0 ? appController.shortcutLabel(command) : ""
-        const label = appController.actionText(command)
+        const keys = AppController.shortcutRevision >= 0 ? AppController.shortcutLabel(command) : ""
+        const label = AppController.actionText(command)
         return keys.length > 0 ? label + " (" + keys + ")" : label
     }
-    icon.name: appController.actionIcon(command)
-    onTriggered: appController.triggerAction(command)
+    icon.name: AppController.actionIcon(command)
+    onTriggered: AppController.triggerAction(command)
 }

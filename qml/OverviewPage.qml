@@ -1,9 +1,10 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
 import QtQuick.Window
 import org.kde.kirigami as Kirigami
-import PhotosOverview
 
 // The overview. Layout, scrolling, zoom, selection state and the minimap are the
 // C++ PhotoGrid and PhotoMinimap; this file only says how cards and headers look.
@@ -21,11 +22,11 @@ Item {
     property alias dropPath: grid.dropPath
     property real minimapWidth: 58
     readonly property Item minimapItem: minimapContainer
-    readonly property bool mainFocused: keyNav === null || keyNav.mainFocused
+    readonly property bool mainFocused: KeyNav.mainFocused
 
     // "Label (shortcut)", following whatever is configured in the shortcuts dialog
     function sc(label, name) {
-        const keys = appController.shortcutRevision >= 0 ? appController.shortcutLabel(name) : ""
+        const keys = AppController.shortcutRevision >= 0 ? AppController.shortcutLabel(name) : ""
         return keys.length > 0 ? label + " (" + keys + ")" : label
     }
 
@@ -72,7 +73,7 @@ Item {
                 height: grid.restHeaderCardHeight + (rowDelegate.hasChips ? grid.restChipRowHeight : 0)
                 radius: Kirigami.Units.cornerRadius
                 readonly property bool navCursor: rowDelegate.visible && rowDelegate.current
-                                                  && appController.pendingPath.length === 0
+                                                  && AppController.pendingPath.length === 0
                 color: rowDelegate.selected
                        ? Qt.tint(Kirigami.Theme.alternateBackgroundColor, Qt.alpha(Kirigami.Theme.highlightColor, 0.20))
                        : (headerMouse.containsMouse
@@ -126,7 +127,7 @@ Item {
                             radius: width / 2
                             readonly property bool navTarget: true
                             opacity: rowDelegate.selected || headerMouse.containsMouse || folderSelMouse.containsMouse
-                                     || (keyNav !== null && keyNav.focusItem === folderSelectBtn) ? 1 : 0
+                                     || KeyNav.focusItem === folderSelectBtn ? 1 : 0
                             color: rowDelegate.selected ? Kirigami.Theme.highlightColor
                                                         : Qt.alpha(Kirigami.Theme.backgroundColor, 0.85)
                             border.width: 1
@@ -169,7 +170,7 @@ Item {
 
                         QQC2.Label {
                             visible: rowDelegate.isRoot && rowDelegate.folderPath !== "aggregate:"
-                            text: appController.rootPath
+                            text: AppController.rootPath
                             font.pointSize: Kirigami.Theme.defaultFont.pointSize * grid.restTextZoom
                             color: Kirigami.Theme.disabledTextColor
                             elide: Text.ElideLeft
@@ -246,7 +247,7 @@ Item {
             property string thumbUrl
             property bool selected
             property bool current
-            readonly property bool navCursor: current && appController.pendingPath.length === 0
+            readonly property bool navCursor: current && AppController.pendingPath.length === 0
 
             radius: Kirigami.Units.cornerRadius
             color: selected ? Qt.tint(Kirigami.Theme.backgroundColor, Qt.alpha(Kirigami.Theme.highlightColor, 0.24))
@@ -335,7 +336,7 @@ Item {
                 // Tab reaches it on the card under the cursor
                 readonly property bool navTarget: photoCard.current
                 readonly property bool shown: photoCard.selected || tileMouse.containsMouse || plusMouse.containsMouse
-                                              || (keyNav !== null && keyNav.focusItem === cornerPlusBtn)
+                                              || KeyNav.focusItem === cornerPlusBtn
                 visible: (shown || photoCard.current) && grid.restCell >= 70
                 opacity: shown ? 1 : 0
                 color: photoCard.selected ? Kirigami.Theme.highlightColor : Qt.rgba(0.10, 0.12, 0.15, 0.85)
@@ -440,17 +441,17 @@ Item {
             icon.name: "view-preview"
             onTriggered: {
                 const idx = photoMenu.targetIndex
-                Qt.callLater(function() { appController.openPhotoAt(idx) })
+                Qt.callLater(function() { AppController.openPhotoAt(idx) })
             }
         }
         QQC2.MenuItem {
-            text: (appController.selectionRevision >= 0 && appController.isPhotoSelected(photoMenu.targetIndex))
+            text: (AppController.selectionRevision >= 0 && AppController.isPhotoSelected(photoMenu.targetIndex))
                   ? "Remove from Selection"
                   : "Add to Selection"
-            icon.name: (appController.selectionRevision >= 0 && appController.isPhotoSelected(photoMenu.targetIndex))
+            icon.name: (AppController.selectionRevision >= 0 && AppController.isPhotoSelected(photoMenu.targetIndex))
                        ? "list-remove"
                        : "list-add"
-            onTriggered: appController.togglePhotoSelection(photoMenu.targetIndex)
+            onTriggered: AppController.togglePhotoSelection(photoMenu.targetIndex)
         }
         QQC2.MenuSeparator {}
         QQC2.MenuSeparator {}
@@ -466,37 +467,37 @@ Item {
         QQC2.MenuItem {
             text: overviewRoot.sc("Aggregate Selection", "aggregate_recursive")
             icon.name: "view-list-icons"
-            onTriggered: Qt.callLater(function() { appController.aggregateSelection(true) })
+            onTriggered: Qt.callLater(function() { AppController.aggregateSelection(true) })
         }
         QQC2.MenuItem {
             text: overviewRoot.sc("Copy Image Pixels", "copy_image")
             icon.name: "image-x-generic"
-            onTriggered: appController.copyImageAt(photoMenu.targetPath)
+            onTriggered: AppController.copyImageAt(photoMenu.targetPath)
         }
         QQC2.MenuItem {
-            text: appController.selectedCount > 1
-                  ? overviewRoot.sc("Copy " + appController.selectedCount + " Selected Items", "copy_files")
+            text: AppController.selectedCount > 1
+                  ? overviewRoot.sc("Copy " + AppController.selectedCount + " Selected Items", "copy_files")
                   : overviewRoot.sc("Copy File", "copy_files")
             icon.name: "edit-copy"
-            onTriggered: appController.copySelectedFiles()
+            onTriggered: AppController.copySelectedFiles()
         }
         QQC2.MenuItem {
             text: overviewRoot.sc("Copy File Location", "copy_location")
             icon.name: "edit-copy-path"
-            onTriggered: appController.copyFileLocation()
+            onTriggered: AppController.copyFileLocation()
         }
         QQC2.MenuItem {
-            text: appController.selectedCount > 1
-                  ? overviewRoot.sc("Cut " + appController.selectedCount + " Selected Items", "cut_files")
+            text: AppController.selectedCount > 1
+                  ? overviewRoot.sc("Cut " + AppController.selectedCount + " Selected Items", "cut_files")
                   : overviewRoot.sc("Cut", "cut_files")
             icon.name: "edit-cut"
-            onTriggered: appController.cutSelectedFiles()
+            onTriggered: AppController.cutSelectedFiles()
         }
         QQC2.MenuItem {
             text: overviewRoot.sc("Paste", "paste_files")
             icon.name: "edit-paste"
-            enabled: appController.hasClipboardFiles
-            onTriggered: Qt.callLater(function() { appController.pasteFiles() })
+            enabled: AppController.hasClipboardFiles
+            onTriggered: Qt.callLater(function() { AppController.pasteFiles() })
         }
     }
 
@@ -513,7 +514,7 @@ Item {
             icon.name: "folder-open"
             onTriggered: {
                 const p = folderMenu.targetFolderPath
-                Qt.callLater(function() { appController.openDirectory(p) })
+                Qt.callLater(function() { AppController.openDirectory(p) })
             }
         }
         QQC2.MenuItem {
@@ -521,21 +522,21 @@ Item {
             icon.name: folderMenu.targetCollapsed ? "go-down" : "go-up"
             onTriggered: {
                 const p = folderMenu.targetFolderPath
-                Qt.callLater(function() { appController.toggleFolderCollapsed(p) })
+                Qt.callLater(function() { AppController.toggleFolderCollapsed(p) })
             }
         }
         QQC2.MenuItem {
-            text: (appController.selectionRevision >= 0 && appController.isFolderSelected(folderMenu.targetFolderPath))
+            text: (AppController.selectionRevision >= 0 && AppController.isFolderSelected(folderMenu.targetFolderPath))
                   ? "Remove Folder from Selection"
                   : "Add Folder to Selection"
             icon.name: "list-add"
-            onTriggered: appController.toggleFolderSelection(folderMenu.targetFolderPath)
+            onTriggered: AppController.toggleFolderSelection(folderMenu.targetFolderPath)
         }
         QQC2.MenuSeparator {}
         QQC2.MenuItem {
             text: overviewRoot.sc("Copy Folder", "copy_files")
             icon.name: "edit-copy"
-            onTriggered: appController.copySinglePath(folderMenu.targetFolderPath)
+            onTriggered: AppController.copySinglePath(folderMenu.targetFolderPath)
         }
         QQC2.MenuItem {
             text: "Flatten Subfolders"
@@ -544,18 +545,18 @@ Item {
             checked: folderMenu.targetFlattened
             onTriggered: {
                 const p = folderMenu.targetFolderPath
-                Qt.callLater(function() { appController.toggleFlattened(p) })
+                Qt.callLater(function() { AppController.toggleFlattened(p) })
             }
         }
         QQC2.MenuItem {
             text: overviewRoot.sc("Aggregate Selection (With Subfolders)", "aggregate_recursive")
             icon.name: "view-list-icons"
-            onTriggered: Qt.callLater(function() { appController.aggregateSelection(true) })
+            onTriggered: Qt.callLater(function() { AppController.aggregateSelection(true) })
         }
         QQC2.MenuItem {
             text: overviewRoot.sc("Aggregate Selection (Direct Images)", "aggregate_direct")
             icon.name: "view-list-icons"
-            onTriggered: Qt.callLater(function() { appController.aggregateSelection(false) })
+            onTriggered: Qt.callLater(function() { AppController.aggregateSelection(false) })
         }
         QQC2.MenuSeparator {}
         ActionItem { command: "open_with" }
@@ -570,20 +571,20 @@ Item {
         QQC2.MenuItem {
             text: "Copy Folder Location"
             icon.name: "edit-copy-path"
-            onTriggered: appController.copyFileLocationFor(folderMenu.targetFolderPath)
+            onTriggered: AppController.copyFileLocationFor(folderMenu.targetFolderPath)
         }
         QQC2.MenuItem {
             text: overviewRoot.sc("Cut Folder", "cut_files")
             icon.name: "edit-cut"
-            onTriggered: appController.cutSinglePath(folderMenu.targetFolderPath)
+            onTriggered: AppController.cutSinglePath(folderMenu.targetFolderPath)
         }
         QQC2.MenuItem {
             text: "Paste Into This Folder"
             icon.name: "edit-paste"
-            enabled: appController.hasClipboardFiles
+            enabled: AppController.hasClipboardFiles
             onTriggered: {
                 const p = folderMenu.targetFolderPath
-                Qt.callLater(function() { appController.pasteFilesInto(p) })
+                Qt.callLater(function() { AppController.pasteFilesInto(p) })
             }
         }
     }
@@ -599,13 +600,13 @@ Item {
         QQC2.MenuItem {
             text: overviewRoot.sc("Paste", "paste_files")
             icon.name: "edit-paste"
-            enabled: appController.hasClipboardFiles
-            onTriggered: Qt.callLater(function() { appController.pasteFiles() })
+            enabled: AppController.hasClipboardFiles
+            onTriggered: Qt.callLater(function() { AppController.pasteFiles() })
         }
         QQC2.MenuItem {
             text: overviewRoot.sc("Refresh", "refresh")
             icon.name: "view-refresh"
-            onTriggered: Qt.callLater(function() { appController.refresh() })
+            onTriggered: Qt.callLater(function() { AppController.refresh() })
         }
     }
 
@@ -618,27 +619,27 @@ Item {
             id: clearedBanner
             Layout.fillWidth: true
             Layout.margins: visible ? Kirigami.Units.smallSpacing : 0
-            visible: appController.clearedBannerVisible
+            visible: AppController.clearedBannerVisible
             type: Kirigami.MessageType.Information
             // No built-in close button: it assigns `visible`, which breaks the
             // binding above and stops the banner from ever appearing again.
-            text: "Multi-selection cleared (" + appController.clearedSelectionCount + " items)."
+            text: "Multi-selection cleared (" + AppController.clearedSelectionCount + " items)."
 
             actions: [
                 Kirigami.Action {
                     icon.name: "edit-undo"
                     text: overviewRoot.sc("Restore", "restore_selection")
-                    onTriggered: appController.undoSelection()
+                    onTriggered: AppController.undoSelection()
                 },
                 Kirigami.Action {
                     icon.name: "notifications-disabled"
                     text: "Don't show again"
-                    onTriggered: appController.setShowClearSelectionBanner(false)
+                    onTriggered: AppController.setShowClearSelectionBanner(false)
                 },
                 Kirigami.Action {
                     icon.name: "dialog-close"
                     text: "Dismiss"
-                    onTriggered: appController.dismissClearedBanner()
+                    onTriggered: AppController.dismissClearedBanner()
                 }
             ]
         }
@@ -651,22 +652,22 @@ Item {
             Kirigami.PlaceholderMessage {
                 anchors.centerIn: parent
                 width: Math.min(parent.width - Kirigami.Units.gridUnit * 4, Kirigami.Units.gridUnit * 28)
-                visible: !appController.loading && appController.totalPhotos === 0
-                         && appController.totalSections <= 1
-                icon.name: appController.searchQuery.length > 0 ? "search" : "folder-pictures"
+                visible: !AppController.loading && AppController.totalPhotos === 0
+                         && AppController.totalSections <= 1
+                icon.name: AppController.searchQuery.length > 0 ? "search" : "folder-pictures"
                 text: {
-                    if (appController.searchQuery.length > 0)
-                        return "No photos matching \"" + appController.searchQuery + "\""
-                    return appController.recursive
-                           ? "No photos in \"" + appController.rootName + "\" or its subfolders"
-                           : "No direct photos in \"" + appController.rootName + "\""
+                    if (AppController.searchQuery.length > 0)
+                        return "No photos matching \"" + AppController.searchQuery + "\""
+                    return AppController.recursive
+                           ? "No photos in \"" + AppController.rootName + "\" or its subfolders"
+                           : "No direct photos in \"" + AppController.rootName + "\""
                 }
                 helpfulAction: Kirigami.Action {
                     icon.name: "folder-open"
                     text: "Open Folder…"
-                    onTriggered: appController.triggerAction("open_folder")
+                    onTriggered: AppController.triggerAction("open_folder")
                 }
-                explanation: appController.canGoUp
+                explanation: AppController.canGoUp
                              ? "Press Alt+Up for the parent folder, R to toggle recursive ls-R mode, or Ctrl+O to open another folder."
                              : "Press Ctrl+O or Ctrl+L to open a folder containing images."
             }
@@ -680,7 +681,7 @@ Item {
                 anchors.right: minimapContainer.left
                 anchors.leftMargin: Kirigami.Units.largeSpacing
                 anchors.rightMargin: Kirigami.Units.smallSpacing
-                controller: appController
+                controller: AppController
                 headerDelegate: headerComponent
                 cardDelegate: cardComponent
                 cursorDelegate: cursorComponent
