@@ -6,6 +6,7 @@ mod builder;
 mod core;
 mod core_api;
 mod grid;
+mod intake;
 mod model;
 mod scan;
 mod scan_notifier;

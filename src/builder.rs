@@ -45,7 +45,7 @@ pub struct Options {
 }
 
 pub struct Builder {
-    pub listings: im::HashMap<String, Arc<Listing>>,
+    pub listings: im::HashMap<Arc<str>, Arc<Listing>>,
     pub options: Options,
     pub flattened: HashSet<String>,
     pub revisions: HashMap<String, u32>,
@@ -119,13 +119,13 @@ impl Builder {
         }
         if run.sections.is_empty() {
             let root = o.root_path.clone();
-            let listing = self.listings.get(&root).cloned().unwrap_or_default();
+            let listing = self.listings.get(root.as_str()).cloned().unwrap_or_default();
             let child_dirs = run.child_dirs(&root, &listing);
             run.sections.push(FolderSection {
                 heading: ".:".to_string(),
                 is_root: true,
                 is_flattened: false,
-                is_loading: !self.listings.contains_key(&root),
+                is_loading: !self.listings.contains_key(root.as_str()),
                 photo_indices: Vec::new(),
                 child_dirs,
                 folder_path: root,

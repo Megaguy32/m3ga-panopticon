@@ -5,7 +5,6 @@ use std::collections::{HashSet, VecDeque};
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -85,25 +84,26 @@ struct Queue {
 
 pub struct Scanner {
     queue: Arc<Queue>,
-    results: Receiver<ScanResult>,
 }
 
 impl Scanner {
-    pub fn new(exts: HashSet<String>) -> Self {
+    /// Starts the workers; each result is handed to `deliver`, which returns
+    /// false once results are no longer wanted at all
+    pub fn new(exts: HashSet<String>, deliver: impl Fn(ScanResult) -> bool + Send + Sync + 'static) -> Self {
         let queue = Arc::new(Queue {
             jobs: Mutex::new(VecDeque::new()),
             ready: Condvar::new(),
             generation: AtomicU64::new(0),
         });
-        let (sender, results) = channel();
+        let deliver = Arc::new(deliver);
         let exts = Arc::new(exts);
         for _ in 0..WORKERS {
             let queue = Arc::clone(&queue);
             let exts = Arc::clone(&exts);
-            let sender: Sender<ScanResult> = sender.clone();
+            let deliver = Arc::clone(&deliver);
             // Workers are detached: one stuck on a dead network share must not
             // keep the application from quitting.
-            thread::spawn(move || loop {
+            let spawned = thread::Builder::new().name("pano-scan".into()).spawn(move || loop {
                 let (path, generation) = {
                     let Ok(mut jobs) = queue.jobs.lock() else {
                         return;
@@ -123,18 +123,12 @@ impl Scanner {
                     continue;
                 }
                 let send = |listing: Listing, done| {
-                    let sent = sender
-                        .send(ScanResult {
-                            path: path.clone(),
-                            generation,
-                            listing,
-                            done,
-                        })
-                        .is_ok();
-                    if sent {
-                        crate::scan_notifier::wake();
-                    }
-                    sent
+                    deliver(ScanResult {
+                        path: path.clone(),
+                        generation,
+                        listing,
+                        done,
+                    })
                 };
                 let listing = list_directory(Path::new(&path), &exts, |partial| {
                     wanted() && send(partial.clone(), false)
@@ -143,16 +137,15 @@ impl Scanner {
                     return;
                 }
             });
+            if let Err(error) = spawned {
+                eprintln!("could not start a folder scanner: {error}");
+            }
         }
-        Self { queue, results }
-    }
-
-    pub fn request(&self, path: &str, generation: u64) {
-        self.request_many(std::iter::once(path.to_string()), generation);
+        Self { queue }
     }
 
     /// Queues several folders under one lock
-    pub fn request_many(&self, paths: impl IntoIterator<Item = String>, generation: u64) {
+    pub fn queue_folders(&self, paths: impl IntoIterator<Item = String>, generation: u64) {
         if let Ok(mut jobs) = self.queue.jobs.lock() {
             let before = jobs.len();
             jobs.extend(paths.into_iter().map(|p| (p, generation)));
@@ -170,9 +163,5 @@ impl Scanner {
         if let Ok(mut jobs) = self.queue.jobs.lock() {
             jobs.retain(|(_, g)| *g == generation);
         }
-    }
-
-    pub fn try_result(&self) -> Option<ScanResult> {
-        self.results.try_recv().ok()
     }
 }

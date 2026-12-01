@@ -1,4 +1,5 @@
 #include "photogrid.h"
+#include "profile.h"
 
 #include <QGuiApplication>
 #include <QSGGeometryNode>
@@ -318,6 +319,7 @@ void PhotoGrid::reloadLater() {
 }
 
 void PhotoGrid::reload() {
+    PANO_PROFILE("grid: take changed folders");
     m_stale = false;
     if (!m_ctrl) {
         return;
@@ -420,6 +422,7 @@ void PhotoGrid::itemChange(ItemChange change, const ItemChangeData &value) {
 // GPU in the frame after a jump (some 150 at once, a quarter of a second). They
 // are handed out a few per frame, those on screen first.
 void PhotoGrid::feedThumbnails() {
+    PANO_PROFILE("grid: hand out thumbnails");
     const QRectF view(0, m_position, width(), height());
     int budget = kThumbsPerFrame;
     for (int pass = 0; pass < 2 && budget > 0; ++pass) {
@@ -517,6 +520,7 @@ qreal PhotoGrid::anchorTarget(const Anchor &anchor) const {
 }
 
 void PhotoGrid::layout() {
+    PANO_PROFILE("grid: layout");
     if (width() <= 0) {
         return;
     }
@@ -569,6 +573,7 @@ void PhotoGrid::layout() {
 // ── Items ────────────────────────────────────────────────────────────────────
 
 QQuickItem *PhotoGrid::createItem(QQmlComponent *component) {
+    PANO_PROFILE("QML: create card/header");
     if (!component) {
         return nullptr;
     }
@@ -590,6 +595,7 @@ QQuickItem *PhotoGrid::createItem(QQmlComponent *component) {
 }
 
 void PhotoGrid::fillCard(QQuickItem *item, const Photo &photo) {
+    PANO_PROFILE("QML: fill card");
     item->setProperty("photoIndex", photo.index);
     item->setProperty("fileName", photo.name);
     item->setProperty("filePath", photo.path);
@@ -605,6 +611,7 @@ void PhotoGrid::fillCard(QQuickItem *item, const Photo &photo) {
 }
 
 void PhotoGrid::fillHeader(QQuickItem *item, const Section &s) {
+    PANO_PROFILE("QML: fill header");
     item->setProperty("heading", s.heading);
     item->setProperty("folderPath", s.folderPath);
     item->setProperty("directCount", s.directCount);
@@ -622,6 +629,7 @@ void PhotoGrid::fillHeader(QQuickItem *item, const Section &s) {
 // Puts an item wherever the layout wants one, in and around the view; the rest
 // are hidden and kept for reuse
 void PhotoGrid::place() {
+    PANO_PROFILE("grid: place items");
     if (m_placing || m_laidWidth < 0) {
         return;
     }
@@ -756,6 +764,7 @@ void PhotoGrid::assign(QHash<QString, Live> &live, QVector<QQuickItem *> &spare,
 
 // Selection and cursor, after either changed
 void PhotoGrid::refreshStates() {
+    PANO_PROFILE("grid: selection states");
     if (!m_ctrl) {
         return;
     }

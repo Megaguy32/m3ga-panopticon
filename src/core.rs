@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use crate::model::{folder_name, is_inside, join, Aggregate, InitialSelection, Place, AGGREGATE_PATH};
-use crate::scan::{Listing, Scanner};
+use crate::scan::Listing;
 
 /// Percent-encode a filesystem path for safe use inside `image://thumb/<id>` & `image://full/<id>`.
 pub fn percent_encode_path(path: &str) -> String {
@@ -259,14 +259,12 @@ pub enum Activation {
 pub struct AppCore {
     pub supported_exts: HashSet<String>,
 
-    // Directory listings, gathered by background threads
-    pub scanner: Option<Scanner>,
-    // Shared, so that rebuilding the model never copies them
-    pub listings: im::HashMap<String, Arc<Listing>>,
+    // Directory listings, gathered and taken in by background threads (see
+    // intake.rs); `listings` and `loading_paths` are this thread's snapshot of them
+    pub intake: crate::intake::Intake,
+    pub listings: im::HashMap<Arc<str>, Arc<Listing>>,
     /// Listings have arrived that the model does not show yet
     pub refresh_pending: bool,
-    /// A bounded pass left listings in the queue
-    pub results_waiting: bool,
     /// What builds carry over (empty subtrees, photo entries), shared with the
     /// worker threads that build, and the folders changed since the last build
     pub build_state: Arc<std::sync::Mutex<crate::builder::BuildState>>,
@@ -279,14 +277,15 @@ pub struct AppCore {
     pub revision_epoch: u64,
     pub last_refresh: Option<std::time::Instant>,
     pub refresh_cost: std::time::Duration,
-    pub requested: HashSet<String>,
-    pub loading_paths: HashSet<String>,
-    pub generation: u64,
+    pub loading_paths: im::HashSet<Arc<str>>,
+    /// Folders asked for (or vouched for by the watcher) during this load, as
+    /// far as this thread knows: spares it the lock for those it asked before
+    pub asked: HashSet<String>,
+    /// Requests sent to the collector that its snapshot does not show yet
+    pub listings_in_flight: bool,
     /// List directories on the spot instead (used by tests).
     pub blocking: bool,
     pub initial: Option<InitialSelection>,
-    /// Listings kept current by the file watcher: no need to read them again.
-    pub fresh: HashSet<String>,
     watched: HashSet<String>,
     /// Bumped whenever any listing changes.
     pub listing_epoch: u64,
@@ -379,10 +378,9 @@ impl AppCore {
 
         Self {
             supported_exts,
-            scanner: None,
+            intake: crate::intake::Intake::default(),
             listings: im::HashMap::new(),
             refresh_pending: false,
-            results_waiting: false,
             build_state: Arc::default(),
             dirty: Arc::default(),
             build_rx: None,
@@ -390,12 +388,11 @@ impl AppCore {
             revision_epoch: 0,
             last_refresh: None,
             refresh_cost: std::time::Duration::ZERO,
-            requested: HashSet::new(),
-            loading_paths: HashSet::new(),
-            generation: 0,
+            loading_paths: im::HashSet::new(),
+            asked: HashSet::new(),
+            listings_in_flight: false,
             blocking: false,
             initial: None,
-            fresh: HashSet::new(),
             watched: HashSet::new(),
             listing_epoch: 0,
             revisions: HashMap::new(),
@@ -813,7 +810,8 @@ impl AppCore {
 
     /// Lists everything shown again, keeping the selection.
     pub fn rescan_current_root(&mut self) {
-        self.fresh.clear();
+        let seq = self.intake.next_seq();
+        self.tell(crate::intake::Msg::ClearFresh { seq });
         self.build_state.lock().unwrap_or_else(|e| e.into_inner()).barren.clear();
         self.invalidate_listings();
         self.refresh_model();
@@ -840,9 +838,11 @@ impl AppCore {
             .take(room)
             .map(str::to_string)
             .collect();
-        for dir in &new {
-            self.watched.insert(dir.clone());
-            self.fresh.insert(dir.clone());
+        if !new.is_empty() {
+            self.watched.extend(new.iter().cloned());
+            self.asked.extend(new.iter().cloned());
+            let seq = self.intake.next_seq();
+            self.tell(crate::intake::Msg::Fresh { dirs: new.clone(), seq });
         }
         new
     }
@@ -852,14 +852,13 @@ impl AppCore {
         if !self.listings.contains_key(dir) {
             return false;
         }
-        self.fresh.remove(dir);
-        self.requested.remove(dir);
+        let gone = !Path::new(dir).is_dir();
+        let seq = self.intake.next_seq();
+        self.tell(crate::intake::Msg::Changed { dir: dir.to_string(), gone, seq });
+        self.asked.remove(dir);
         self.forget_barren(dir);
-        if !Path::new(dir).is_dir() {
-            self.listings.remove(dir);
-            self.forget_barren(dir);
+        if gone {
             self.watched.remove(dir);
-            self.listing_epoch += 1;
             self.refresh_model();
             self.rebuild_file_tree();
             return true;
@@ -881,7 +880,8 @@ impl AppCore {
         }
         *self.revisions.entry(path.to_string()).or_insert(0) += 1;
         self.revision_epoch += 1;
-        self.listing_epoch += 1;
+        let seq = self.intake.next_seq();
+        self.tell(crate::intake::Msg::Touch { seq });
         self.refresh_model();
         true
     }
@@ -2483,7 +2483,7 @@ mod tests {
         }
         let wait = |core: &mut AppCore| {
             for _ in 0..500 {
-                core.poll();
+                core.take_results();
                 if !core.is_loading() {
                     return;
                 }

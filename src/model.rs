@@ -8,7 +8,6 @@ use std::time::{Duration, Instant};
 
 use crate::builder::{Builder, Built, Options};
 use crate::core::{AppCore, CursorTarget};
-use crate::scan::list_directory;
 
 pub const AGGREGATE_PATH: &str = "aggregate:";
 
@@ -43,70 +42,59 @@ impl AppCore {
 
     /// Asks for an up-to-date listing of `dir`, at most once per load.
     pub fn want(&mut self, dir: &str) {
-        // Called for every folder on every rebuild: no allocation unless it is new
-        if self.fresh.contains(dir) || self.requested.contains(dir) {
+        // Called for every folder on every rebuild: no lock, no allocation unless
+        // it is new
+        if self.asked.contains(dir) {
             return;
         }
-        self.requested.insert(dir.to_string());
+        self.want_many(vec![dir.to_string()]);
+    }
+
+    /// Asks for several folders at once
+    pub fn want_many(&mut self, dirs: Vec<String>) {
+        let dirs: Vec<String> = dirs.into_iter().filter(|d| !self.asked.contains(d)).collect();
+        if dirs.is_empty() {
+            return;
+        }
+        self.asked.extend(dirs.iter().cloned());
+        let descend = (self.recursive && self.aggregate.is_none())
+            .then(|| crate::intake::Descend { root: self.root_path.clone(), show_hidden: self.show_hidden });
+        let seq = self.intake.next_seq();
+        self.tell(crate::intake::Msg::List { dirs, descend, seq });
+    }
+
+    /// Tells the collector (see intake.rs), then takes its latest snapshot
+    pub fn tell(&mut self, msg: crate::intake::Msg) {
+        self.intake.send(msg, self.blocking, &self.supported_exts, &self.dirty);
         if self.blocking {
-            let listing = list_directory(Path::new(dir), &self.supported_exts, |_| true);
-            if self.listings.get(dir).map(|l| l.as_ref()) != Some(&listing) {
-                self.forget_barren(dir);
-                self.listings.insert(dir.to_string(), Arc::new(listing));
-                self.listing_epoch += 1;
-            }
+            self.sync_listings();
         } else {
-            self.loading_paths.insert(dir.to_string());
-            let (exts, generation) = (&self.supported_exts, self.generation);
-            self.scanner
-                .get_or_insert_with(|| {
-                    let scanner = crate::scan::Scanner::new(exts.clone());
-                    scanner.start_generation(generation);
-                    scanner
-                })
-                .request(dir, generation);
+            self.listings_in_flight = true; // until the collector's next snapshot
         }
     }
 
-    /// Asks for several folders at once (one lock on the scanner's queue)
-    pub fn want_many(&mut self, dirs: Vec<String>) {
-        if self.blocking {
-            for dir in &dirs {
-                self.want(dir);
-            }
-            return;
-        }
-        let mut fresh = Vec::new();
-        for dir in dirs {
-            if self.fresh.contains(&dir) || self.requested.contains(&dir) {
-                continue;
-            }
-            self.requested.insert(dir.clone());
-            self.loading_paths.insert(dir.clone());
-            fresh.push(dir);
-        }
-        if fresh.is_empty() {
-            return;
-        }
-        let (exts, generation) = (&self.supported_exts, self.generation);
-        self.scanner
-            .get_or_insert_with(|| {
-                let scanner = crate::scan::Scanner::new(exts.clone());
-                scanner.start_generation(generation);
-                scanner
-            })
-            .request_many(fresh, generation);
+    /// Takes the collector's latest snapshot: O(1) whatever the number of listings.
+    /// True if it is new.
+    pub fn sync_listings(&mut self) -> bool {
+        let (snap, news) = self.intake.snapshot(self.blocking);
+        self.listings_in_flight = self.intake.in_flight(&snap);
+        // What this thread held may be the last reference to parts of an older
+        // map: freeing those is left to the collector's thread
+        let old = (
+            std::mem::replace(&mut self.listings, snap.listings),
+            std::mem::replace(&mut self.loading_paths, snap.loading),
+        );
+        self.intake.discard(old, self.blocking);
+        self.listing_epoch = snap.epoch;
+        news
     }
 
     /// Forgets what has been asked for, so that the next build lists again. The
     /// old listings stay on screen until the new ones arrive.
     pub fn invalidate_listings(&mut self) {
-        self.generation += 1;
-        if let Some(scanner) = &self.scanner {
-            scanner.start_generation(self.generation);
-        }
-        self.requested.clear();
-        self.loading_paths.clear();
+        self.intake.invalidate(self.blocking, &self.supported_exts, &self.dirty);
+        self.asked.clear();
+        self.sync_listings();
         // The first listings of a load are shown at once
         self.last_refresh = None;
         self.refresh_cost = Duration::ZERO;
@@ -119,54 +107,27 @@ impl AppCore {
     /// Folders are still being listed, or the view does not show all that has
     /// been listed yet
     pub fn is_loading(&self) -> bool {
-        !self.loading_paths.is_empty() || self.refresh_pending || self.build_rx.is_some()
+        !self.loading_paths.is_empty() || self.listings_in_flight || self.refresh_pending || self.build_rx.is_some()
     }
 
-    /// Takes in what the workers have found, and asks at once for the subfolders
-    /// it reveals, so that scanning runs at the disk's pace whatever the view does.
-    /// The model is rebuilt when due (see `refresh_due_ms`). Returns true if it was.
-    pub fn poll(&mut self) -> bool {
-        // Taking in is bounded: what does not fit in a few milliseconds waits for
-        // the next pass, after the event loop has handled input and drawing
-        let budget = Instant::now();
-        self.results_waiting = false;
-        let mut discovered: Vec<String> = Vec::new();
-        let mut changed_dirs: Vec<String> = Vec::new();
-        loop {
-            if budget.elapsed() >= Duration::from_millis(8) {
-                self.results_waiting = true;
-                break;
-            }
-            let Some(result) = self.scanner.as_ref().and_then(|s| s.try_result()) else {
-                break;
-            };
-            if result.generation != self.generation {
-                continue;
-            }
-            let known = self.listings.get(&result.path).map(|l| l.as_ref());
-            // A partial listing never replaces a fuller one from an earlier load.
-            let shrinks = !result.done
-                && known.is_some_and(|k| k.photos.len() > result.listing.photos.len());
-            if !shrinks && known != Some(&result.listing) {
-                if result.done && self.descends_into(&result.path) {
-                    for sub in &result.listing.subdirs {
-                        if self.visible_name(sub) {
-                            discovered.push(join(&result.path, sub));
-                        }
-                    }
-                }
-                changed_dirs.push(result.path.clone());
-                self.listings.insert(result.path.clone(), Arc::new(result.listing));
-                self.listing_epoch += 1;
-                self.refresh_pending = true;
-            }
-            if result.done && self.loading_paths.remove(&result.path) {
-                self.refresh_pending = true;
-            }
+    /// Takes in what the collector and the builder delivered; true if the view
+    /// changed (tests)
+    #[cfg(test)]
+    pub fn take_results(&mut self) -> bool {
+        self.take_listings();
+        self.take_build()
+    }
+
+    /// Takes in what the collector thread gathered since the last pass
+    pub fn take_listings(&mut self) {
+        if self.sync_listings() {
+            self.refresh_pending = true;
         }
-        self.dirty.lock().unwrap_or_else(|e| e.into_inner()).extend(changed_dirs);
-        self.want_many(discovered);
-        // A build finished on its worker thread: shown if still current
+    }
+
+    /// Shows a build that finished on its worker thread, if still current, and
+    /// starts the next one when due; true if the view changed
+    pub fn take_build(&mut self) -> bool {
         let mut applied = false;
         if let Some(rx) = &self.build_rx {
             match rx.try_recv() {
@@ -188,40 +149,31 @@ impl AppCore {
         }
         // While a scan runs, builds happen on a worker thread: in a large tree they
         // take hundreds of milliseconds, which the interface never waits for
-        // A build waits until the queue is drained: one over half the new listings
-        // would be shown and then replaced straight away
-        if self.refresh_pending && !self.results_waiting && self.build_rx.is_none() && self.build_due_ms() == 0 {
+        if self.refresh_pending && self.build_rx.is_none() && self.build_due_ms() == 0 {
             self.refresh_pending = false;
             self.last_refresh = Some(Instant::now());
             let builder = self.builder();
             let (tx, rx) = std::sync::mpsc::channel();
-            std::thread::spawn(move || {
+            let spawned = std::thread::Builder::new().name("pano-build".into()).spawn(move || {
                 let started = Instant::now();
                 let built = builder.build();
                 if tx.send((built, started.elapsed())).is_ok() {
                     crate::scan_notifier::wake();
                 }
             });
-            self.build_rx = Some(rx);
+            if spawned.is_ok() {
+                self.build_rx = Some(rx);
+            } else {
+                self.refresh_pending = true; // tried again on the next pass
+            }
         }
         applied
-    }
-
-    /// Whether the overview lists the subfolders of `dir` (recursively below the
-    /// prime folder)
-    fn descends_into(&self, dir: &str) -> bool {
-        self.recursive && self.aggregate.is_none() && Path::new(dir).starts_with(&self.root_path)
     }
 
     /// While a scan delivers, a build runs at most every other moment (it takes a
     /// core). Milliseconds until the next is due: 0 now, -1 when none is pending
     /// or one is running.
     pub fn refresh_due_ms(&self) -> i64 {
-        // Listings left over from a bounded pass are taken in on the next turn of
-        // the event loop, after pending input and drawing
-        if self.results_waiting {
-            return 0;
-        }
         self.build_due_ms()
     }
 
@@ -244,10 +196,6 @@ impl AppCore {
     }
 
     // ── Sections ─────────────────────────────────────────────────────────────
-
-    fn visible_name(&self, name: &str) -> bool {
-        self.show_hidden || !name.starts_with('.')
-    }
 
     /// A listing changed: the folder and those above it may hold images now.
     /// Noted for the next build, without waiting for one that is running.
@@ -317,7 +265,7 @@ impl AppCore {
             let built = self.builder().build();
             // Listed on the spot when blocking (tests): build again with them, and
             // show only the complete result
-            if self.blocking && built.wanted.iter().any(|d| !self.listings.contains_key(d)) {
+            if self.blocking && built.wanted.iter().any(|d| !self.listings.contains_key(d.as_str())) {
                 let known = self.listings.len();
                 for dir in &built.wanted {
                     self.want(dir);

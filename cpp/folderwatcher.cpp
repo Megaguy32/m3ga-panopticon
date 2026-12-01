@@ -1,0 +1,44 @@
+#include "folderwatcher.h"
+#include "profile.h"
+
+#include <KDirWatch>
+
+FolderWatcher::FolderWatcher(QObject *parent) : QObject(parent) {
+    m_thread.setObjectName(QStringLiteral("pano-watch"));
+    m_context = new QObject;
+    m_context->moveToThread(&m_thread);
+    m_thread.start(QThread::LowPriority);
+    QMetaObject::invokeMethod(m_context, [this] {
+        m_watch = new KDirWatch(m_context);
+        // Emitted on the watcher's thread; queued to receivers on others
+        connect(m_watch, &KDirWatch::dirty, this, &FolderWatcher::changed, Qt::DirectConnection);
+        connect(m_watch, &KDirWatch::created, this, &FolderWatcher::changed, Qt::DirectConnection);
+        connect(m_watch, &KDirWatch::deleted, this, &FolderWatcher::changed, Qt::DirectConnection);
+    }, Qt::QueuedConnection);
+}
+
+FolderWatcher::~FolderWatcher() {
+    QMetaObject::invokeMethod(m_context, [this] {
+        delete m_watch;
+        m_watch = nullptr;
+    }, Qt::BlockingQueuedConnection);
+    m_thread.quit();
+    m_thread.wait();
+    delete m_context;
+}
+
+void FolderWatcher::add(const QStringList &dirs) {
+    if (dirs.isEmpty()) {
+        return;
+    }
+    QMetaObject::invokeMethod(m_context, [this, dirs] {
+        PANO_PROFILE("watcher: add folders");
+        for (const QString &dir : dirs) {
+            m_watch->addDir(dir, KDirWatch::WatchFiles);
+        }
+    }, Qt::QueuedConnection);
+}
+
+void FolderWatcher::remove(const QString &dir) {
+    QMetaObject::invokeMethod(m_context, [this, dir] { m_watch->removeDir(dir); }, Qt::QueuedConnection);
+}

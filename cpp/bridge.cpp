@@ -1,4 +1,5 @@
 #include "bridge.h"
+#include "profile.h"
 #include "navigation.h"
 #include "photogrid.h"
 #include "panopticon_core/src/core_api.cxxqt.h"
@@ -51,7 +52,7 @@
 #include <QUrl>
 
 #include <KAboutData>
-#include <KDirWatch>
+#include "folderwatcher.h"
 #include <KIO/ApplicationLauncherJob>
 #include <KIO/DeleteOrTrashJob>
 #include <KIO/DropJob>
@@ -198,6 +199,7 @@ public:
     }
 
     void run() override {
+        PANO_PROFILE("thumbnail: read + decode");
         if (!m_cancelled.load() && !m_cache->tryGet({m_path, m_maxDim}, &m_image)) {
             m_image = decode_thumbnail(m_path, m_maxDim);
             m_cache->insert({m_path, m_maxDim}, m_image);
@@ -225,6 +227,7 @@ public:
         // Decoding must never starve the rendering of frames.
         m_pool.setMaxThreadCount(qMax(2, QThread::idealThreadCount() / 2));
         m_pool.setThreadPriority(QThread::LowPriority);
+        m_pool.setObjectName(QStringLiteral("pano-thumbs"));
     }
 
     QQuickImageResponse *requestImageResponse(const QString &id, const QSize &requestedSize) override {
@@ -684,6 +687,9 @@ BridgeController::BridgeController(
       m_clearThumbsFn(std::move(clearThumbsFn)) {
     s_instance = this;
     m_treeModel->setParent(this);
+    if (prof::enabled()) {
+        connect(qApp, &QCoreApplication::aboutToQuit, [] { prof::report("whole run"); });
+    }
     // Load persisted user preferences from QSettings
     QSettings settings = appSettings();
     const bool showBanner = settings.value(QStringLiteral("showClearSelectionBanner"), true).toBool();
@@ -706,8 +712,8 @@ BridgeController::BridgeController(
     m_thumbnailFn = std::move(thumbnailFn);
     m_recent = settings.value(QStringLiteral("recentLocations")).toStringList();
 
-    // KDE's file watcher (inotify, or polling where the filesystem needs it)
-    m_watcher = new KDirWatch(this);
+    // KDE's file watcher, on a thread of its own
+    m_watcher = new FolderWatcher(this);
     m_changeDelay = new QTimer(this);
     m_changeDelay->setSingleShot(true);
     m_changeDelay->setInterval(250);
@@ -718,20 +724,7 @@ BridgeController::BridgeController(
             m_changeDelay->start();
         }
     };
-    m_watchFeeder.setInterval(0);
-    connect(&m_watchFeeder, &QTimer::timeout, this, [this] {
-        QElapsedTimer budget;
-        budget.start();
-        while (!m_watchQueue.isEmpty() && budget.elapsed() < 4) {
-            m_watcher->addDir(m_watchQueue.takeFirst(), KDirWatch::WatchFiles);
-        }
-        if (m_watchQueue.isEmpty()) {
-            m_watchFeeder.stop();
-        }
-    });
-    connect(m_watcher, &KDirWatch::dirty, this, note);
-    connect(m_watcher, &KDirWatch::created, this, note);
-    connect(m_watcher, &KDirWatch::deleted, this, note);
+    connect(m_watcher, &FolderWatcher::changed, this, note);
     connect(this, &BridgeController::rootPathChanged, this, &BridgeController::rememberLocation);
 
     m_completion = new KUrlCompletion(KUrlCompletion::DirCompletion);
@@ -755,14 +748,9 @@ BridgeController::BridgeController(
 
 void BridgeController::watchLoading() {
     // Everything listed gets watched, so that it can be trusted from then on.
-    // Adding a folder to KDirWatch stats it and reads the mount table, so
-    // hundreds at once would stall the view: they are queued and added a few
-    // milliseconds' worth at a time, whenever the event loop is free.
+    // Watched on the watcher's thread (adding a folder reads the disk)
     if (m_watcher) {
-        m_watchQueue.append(rcore::take_unwatched(*m_core, 4096));
-        if (!m_watchQueue.isEmpty() && !m_watchFeeder.isActive()) {
-            m_watchFeeder.start();
-        }
+        m_watcher->add(rcore::take_unwatched(*m_core, 4096));
     }
     const bool loading = rcore::is_loading(*m_core);
     if (loading != m_loading) {
@@ -773,8 +761,12 @@ void BridgeController::watchLoading() {
 
 // Publishes listings that changed underneath the view.
 void BridgeController::showDiskChanges() {
+    PANO_PROFILE("view: publish changes");
     syncSections();
-    m_treeModel->sync();
+    {
+        PANO_PROFILE("folder panel: sync");
+        m_treeModel->sync();
+    }
     emit treeStateChanged();
     emit statsChanged();
 
@@ -807,7 +799,16 @@ void BridgeController::resultsReady() {
 
 void BridgeController::collectListings() {
     m_lastCollect.start();
-    if (rcore::poll(*m_core)) {
+    {
+        PANO_PROFILE("listings: take in");
+        rcore::take_listings(*m_core);
+    }
+    bool rebuilt = false;
+    {
+        PANO_PROFILE("build: apply result");
+        rebuilt = rcore::take_build(*m_core);
+    }
+    if (rebuilt) {
         showDiskChanges();
     }
     watchLoading();
@@ -843,7 +844,7 @@ void BridgeController::applyWatchedChanges() {
     for (const QString &dir : std::as_const(directories)) {
         changedAny |= rcore::directory_changed(*m_core, dir);
         if (!QFileInfo::exists(dir)) {
-            m_watcher->removeDir(dir);
+            m_watcher->remove(dir);
         }
     }
     if (changedAny) {
@@ -1621,6 +1622,7 @@ void BridgeController::syncCurrentPhotoCache(bool emitScroll) {
 void BridgeController::readPhotoDetails(const QString &path, const QString &url) {
     QPointer<BridgeController> self(this);
     QThreadPool::globalInstance()->start([self, path, url] {
+        PANO_PROFILE("photo details: read");
         QImageReader reader(path);
         reader.setAutoTransform(true);
         QSize size = reader.size();

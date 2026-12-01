@@ -123,7 +123,11 @@ pub mod ffi {
         fn toggle_flattened(core: &mut AppCore, folder: &QString) -> bool;
         fn total_photos(core: &AppCore) -> i32;
         fn total_sections(core: &AppCore) -> i32;
-        fn poll(core: &mut AppCore) -> bool;
+        /// Takes in the listings the folder scanners delivered (bounded in time)
+        fn take_listings(core: &mut AppCore);
+        /// Shows a finished background build and starts the next when due; true
+        /// if the view changed
+        fn take_build(core: &mut AppCore) -> bool;
         fn is_loading(core: &AppCore) -> bool;
         /// Milliseconds until listings that arrived should be shown: 0 now, -1 none
         fn refresh_due_ms(core: &AppCore) -> i64;
@@ -378,8 +382,12 @@ fn total_sections(core: &AppCore) -> i32 {
     core.sections.len() as i32
 }
 
-fn poll(core: &mut AppCore) -> bool {
-    core.poll()
+fn take_listings(core: &mut AppCore) {
+    core.take_listings()
+}
+
+fn take_build(core: &mut AppCore) -> bool {
+    core.take_build()
 }
 
 fn is_loading(core: &AppCore) -> bool {
