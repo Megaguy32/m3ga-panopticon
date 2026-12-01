@@ -768,13 +768,13 @@ void PhotoGrid::place() {
     m_createDeferred = false;
     const qint64 now = m_clock.elapsed();
     auto isNew = [now](qint64 at) { return at >= 0 && now - at < 300; };
-    const QVector<int> freshHeaders = assign(m_headers, m_spareHeaders, m_headerDelegate, wantedHeaders, true,
+    const QVector<int> freshHeaders = assign(m_headers, m_headerDelegate, wantedHeaders, true,
         [&](int k) {
             const Section &s = m_sections[headerSections[k]];
             return quint64(qHashMulti(1, s.stamp, s.sectionIndex)) | 1;
         },
         [&](QQuickItem *item, int k) { fillHeader(item, m_sections[headerSections[k]]); });
-    const QVector<int> freshCards = assign(m_cards, m_spareCards, m_cardDelegate, wantedCards, false,
+    const QVector<int> freshCards = assign(m_cards, m_cardDelegate, wantedCards, false,
         [&](int k) {
             const Photo &p = m_sections[cardPhotos[k].first].photos[cardPhotos[k].second];
             return quint64(qHashMulti(2, p.index, p.path, p.name, p.thumb)) | 1;
@@ -819,21 +819,23 @@ void PhotoGrid::place() {
     m_placing = false;
 }
 
-QVector<int> PhotoGrid::assign(QHash<QString, Live> &live, QVector<QQuickItem *> &spare, QQmlComponent *component,
+QVector<int> PhotoGrid::assign(QHash<QString, Live> &live, QQmlComponent *component,
                        const QVector<std::pair<QString, QPointF>> &wanted, bool header,
                        const std::function<quint64(int)> &stampOf,
                        const std::function<void(QQuickItem *, int)> &fill) {
     QVector<int> fresh;
+    bool revived = false;
     Q_UNUSED(header)
     QSet<QString> keys;
     keys.reserve(wanted.size());
     for (const auto &w : wanted) {
         keys.insert(w.first);
     }
+    // Out of view: hidden, kept
     for (auto it = live.begin(); it != live.end();) {
         if (!keys.contains(it.key())) {
             it->item->setVisible(false);
-            spare.append(it->item);
+            m_retired.insert(it.key(), *it);
             it = live.erase(it);
         } else {
             ++it;
@@ -842,19 +844,23 @@ QVector<int> PhotoGrid::assign(QHash<QString, Live> &live, QVector<QQuickItem *>
     for (int k = 0; k < wanted.size(); ++k) {
         auto found = live.find(wanted[k].first);
         if (found == live.end()) {
-            QQuickItem *item = nullptr;
-            if (!spare.isEmpty()) {
-                item = spare.takeLast();
+            const auto kept = m_retired.find(wanted[k].first);
+            if (kept != m_retired.end()) {
+                // Back in view: the same item, as it was
+                found = live.insert(wanted[k].first, *kept);
+                m_retired.erase(kept);
+                revived = true;
             } else if (m_createBudget.elapsed() < 6) {
-                item = createItem(component);
+                QQuickItem *item = createItem(component);
+                if (!item) {
+                    continue;
+                }
+                found = live.insert(wanted[k].first, {item, 0});
+                fresh.append(k);
             } else {
-                m_createDeferred = true;
-            }
-            if (!item) {
+                m_createDeferred = true; // the rest streams in next frame
                 continue;
             }
-            found = live.insert(wanted[k].first, {item, 0});
-            fresh.append(k);
         }
         const quint64 stamp = stampOf(k);
         if (found->stamp != stamp) {
@@ -863,6 +869,9 @@ QVector<int> PhotoGrid::assign(QHash<QString, Live> &live, QVector<QQuickItem *>
         }
         found->item->setPosition(wanted[k].second);
         found->item->setVisible(true);
+    }
+    if (revived) {
+        QTimer::singleShot(0, this, [this] { refreshStates(); }); // selection may have changed meanwhile
     }
     return fresh;
 }

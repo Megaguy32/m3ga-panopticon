@@ -239,7 +239,7 @@ private:
     void layout();
     void place();
     // Returns the positions in `wanted` that got an item of their own just now
-    QVector<int> assign(QHash<QString, Live> &live, QVector<QQuickItem *> &spare, QQmlComponent *component,
+    QVector<int> assign(QHash<QString, Live> &live, QQmlComponent *component,
                         const QVector<std::pair<QString, QPointF>> &wanted, bool header,
                         const std::function<quint64(int)> &stampOf,
                         const std::function<void(QQuickItem *, int)> &fill);
@@ -331,8 +331,9 @@ private:
     QHash<QString, Live> m_cards;
     QVector<QPointer<QQuickItem>> m_thumbQueue;
     QHash<QString, Live> m_headers;
-    QVector<QQuickItem *> m_spareCards;
-    QVector<QQuickItem *> m_spareHeaders;
+    // Items are made once, as their photo or folder streams into view, and stay:
+    // out of view they are only hidden, with their thumbnail still loaded
+    QHash<QString, Live> m_retired;
     QQuickItem *m_cursorItem = nullptr;
     QQuickItem *m_dropItem = nullptr;
     QQuickItem *m_bandItem = nullptr;
