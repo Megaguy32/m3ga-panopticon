@@ -36,7 +36,8 @@ add_executable(photos-overview
     cpp/main.cpp
     cpp/bridge.cpp cpp/bridge.h
     cpp/navigation.cpp cpp/navigation.h
-    cpp/photogrid.cpp cpp/photogrid.h)
+    cpp/photogrid.cpp cpp/photogrid.h
+    cpp/photoview.cpp cpp/photoview.h cpp/momentum.h)
 target_compile_definitions(photos-overview PRIVATE PHOTOS_OVERVIEW_VERSION="${PROJECT_VERSION}")
 target_include_directories(photos-overview PRIVATE cpp)
 
