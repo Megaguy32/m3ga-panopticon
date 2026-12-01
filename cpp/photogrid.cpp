@@ -27,6 +27,7 @@ constexpr qreal kMaxFactor = 900.0 / 180.0;
 // Items are kept this far beyond the visible area, so that scrolling a little
 // never has to create or fill one in the frame it becomes visible
 constexpr qreal kMargin = 300;
+constexpr int kThumbsPerFrame = 16;
 
 template <typename T, size_t N>
 T nearestOf(const T (&ladder)[N], qreal value) {
@@ -389,6 +390,34 @@ void PhotoGrid::itemChange(ItemChange change, const ItemChangeData &value) {
 }
 
 // Runs once per frame, before the frame is drawn, however many changes asked for it
+// Thumbnails, most of them already cached, would otherwise all be uploaded to the
+// GPU in the frame after a jump (some 150 at once, a quarter of a second). They
+// are handed out a few per frame, those on screen first.
+void PhotoGrid::feedThumbnails() {
+    const QRectF view(0, m_position, width(), height());
+    int budget = kThumbsPerFrame;
+    for (int pass = 0; pass < 2 && budget > 0; ++pass) {
+        for (auto it = m_thumbQueue.begin(); it != m_thumbQueue.end() && budget > 0;) {
+            QQuickItem *item = *it;
+            if (!item || !item->isVisible()) {
+                it = m_thumbQueue.erase(it);
+                continue;
+            }
+            const bool onScreen = view.intersects(QRectF(item->position(), item->size() * item->scale()));
+            if (pass == 0 && !onScreen) {
+                ++it;
+                continue;
+            }
+            item->setProperty("thumbUrl", item->property("wantedThumb"));
+            --budget;
+            it = m_thumbQueue.erase(it);
+        }
+    }
+    if (!m_thumbQueue.isEmpty()) {
+        requestFrames();
+    }
+}
+
 void PhotoGrid::updatePolish() {
     if (m_needLayout) {
         layout();
@@ -396,6 +425,7 @@ void PhotoGrid::updatePolish() {
         place();
         placeOverlays();
     }
+    feedThumbnails();
 }
 
 PhotoGrid::Anchor PhotoGrid::currentAnchor() const {
@@ -537,7 +567,13 @@ void PhotoGrid::fillCard(QQuickItem *item, const Photo &photo) {
     item->setProperty("photoIndex", photo.index);
     item->setProperty("fileName", photo.name);
     item->setProperty("filePath", photo.path);
-    item->setProperty("thumbUrl", photo.thumb);
+    // The picture is handed over later, a few per frame (see feedThumbnails);
+    // until then a reused card shows an empty well, never its previous photo
+    if (item->property("thumbUrl").toString() != photo.thumb) {
+        item->setProperty("thumbUrl", QString());
+        item->setProperty("wantedThumb", photo.thumb);
+        m_thumbQueue.append(item);
+    }
     item->setProperty("selected", m_ctrl && m_ctrl->isPhotoSelected(photo.index));
     item->setProperty("current", m_ctrl && m_ctrl->cursorPhotoIndex() == photo.index);
 }
@@ -972,7 +1008,11 @@ void PhotoGrid::requestFrames() {
 // before anything is laid out or drawn
 void PhotoGrid::onFrame() {
     const qint64 now = m_clock.elapsed();
-    const bool active = m_following || m_momentum.running() || m_zoomAnim.running || m_factorAnim.running || m_banding;
+    if (!m_thumbQueue.isEmpty()) {
+        polish(); // hand out the next few thumbnails
+    }
+    const bool active = m_following || m_momentum.running() || m_zoomAnim.running || m_factorAnim.running || m_banding
+                        || !m_thumbQueue.isEmpty();
     if (!active) {
         m_lastFrame = -1;
         return;

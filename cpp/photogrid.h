@@ -227,6 +227,7 @@ private:
     void fillCard(QQuickItem *item, const Photo &photo);
     void fillHeader(QQuickItem *item, const Section &section);
     void refreshStates();
+    void feedThumbnails();
     void placeOverlays();
     QQuickItem *createItem(QQmlComponent *component);
 
@@ -307,6 +308,7 @@ private:
 
     QQuickItem *m_content = nullptr;
     QHash<QString, Live> m_cards;
+    QVector<QPointer<QQuickItem>> m_thumbQueue;
     QHash<QString, Live> m_headers;
     QVector<QQuickItem *> m_spareCards;
     QVector<QQuickItem *> m_spareHeaders;
