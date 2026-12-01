@@ -254,7 +254,10 @@ Window {
             }
         }
 
-        KineticArea { target: list }
+        KineticScroller {
+            anchors.fill: parent
+            target: list
+        }
         }
 
         RowLayout {

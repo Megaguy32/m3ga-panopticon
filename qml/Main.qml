@@ -1097,7 +1097,8 @@ Kirigami.ApplicationWindow {
                         }
                     }
 
-                    KineticArea {
+                    KineticScroller {
+                        anchors.fill: parent
                         target: treeListView
                         onZoomRequested: function(steps) { AppController.zoomView(true, steps) }
                     }

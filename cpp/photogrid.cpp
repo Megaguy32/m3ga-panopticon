@@ -27,7 +27,6 @@ constexpr qreal kMaxFactor = 900.0 / 180.0;
 // Items are kept this far beyond the visible area, so that scrolling a little
 // never has to create or fill one in the frame it becomes visible
 constexpr qreal kMargin = 300;
-constexpr qreal kFlingTimeConstant = 0.325; // seconds; larger glides further
 
 template <typename T, size_t N>
 T nearestOf(const T (&ladder)[N], qreal value) {
@@ -900,7 +899,7 @@ void PhotoGrid::jumpTo(qreal y) {
 }
 
 void PhotoGrid::smoothTo(qreal y) {
-    m_flinging = false;
+    m_momentum.stop();
     m_target = std::clamp(y, 0.0, maximum());
     if (!m_animate) {
         jumpTo(m_target);
@@ -921,8 +920,7 @@ void PhotoGrid::smoothBy(qreal delta) {
 
 void PhotoGrid::stopMotion() {
     m_following = false;
-    m_flinging = false;
-    m_samples.clear();
+    m_momentum.stop();
 }
 
 void PhotoGrid::holdCamera() {
@@ -974,7 +972,7 @@ void PhotoGrid::requestFrames() {
 // before anything is laid out or drawn
 void PhotoGrid::onFrame() {
     const qint64 now = m_clock.elapsed();
-    const bool active = m_following || m_flinging || m_zoomAnim.running || m_factorAnim.running || m_banding;
+    const bool active = m_following || m_momentum.running() || m_zoomAnim.running || m_factorAnim.running || m_banding;
     if (!active) {
         m_lastFrame = -1;
         return;
@@ -1009,12 +1007,10 @@ void PhotoGrid::onFrame() {
         }
     }
     // Touchpad momentum, slowing down exponentially
-    if (m_flinging) {
-        const qreal decay = std::exp(-dt / kFlingTimeConstant);
-        apply(m_position - m_velocity.y() * dt);
-        m_velocity *= decay;
-        if (std::hypot(m_velocity.x(), m_velocity.y()) < 30 || m_position <= 0 || m_position >= maximum()) {
-            m_flinging = false;
+    if (m_momentum.running()) {
+        apply(m_position - m_momentum.step(dt).y());
+        if (m_position <= 0 || m_position >= maximum()) {
+            m_momentum.stop();
         }
     }
     // Dragging the band against the top or bottom edge scrolls on
@@ -1038,52 +1034,20 @@ void PhotoGrid::wheelEvent(QWheelEvent *event) {
         zoomWheel(event);
         return;
     }
-    const QPointF pixels = event->pixelDelta();
-    const Qt::ScrollPhase phase = event->phase();
-    const bool touchpad = phase != Qt::NoScrollPhase || !pixels.isNull();
-    if (!touchpad) {
+    if (!Momentum::isTouchpad(event)) {
         // A mouse wheel: eased steps of the configured number of lines
-        m_flinging = false;
+        m_momentum.stop();
         const int lines = QGuiApplication::styleHints()->wheelScrollLines();
         smoothBy(-event->angleDelta().y() / 120.0 * lines * m_gridUnit * 2);
         return;
     }
     // A touchpad follows the fingers, then glides on after they lift
-    const qint64 now = m_clock.elapsed();
-    if (phase == Qt::ScrollBegin) {
-        stopMotion();
+    const QPointF moved = m_momentum.feed(event);
+    if (!moved.isNull()) {
+        jumpTo(m_position - moved.y());
     }
-    if (phase == Qt::ScrollEnd || phase == Qt::ScrollMomentum) {
-        QPointF sum;
-        int n = 0;
-        for (const auto &sample : std::as_const(m_samples)) {
-            if (now - sample.first < 100) {
-                sum += sample.second;
-                ++n;
-            }
-        }
-        const qint64 first = m_samples.isEmpty() ? now : m_samples.first().first;
-        m_samples.clear();
-        if (n >= 2) {
-            const qreal span = std::max(0.016, (now - first) / 1000.0);
-            m_velocity = sum / span;
-            if (std::hypot(m_velocity.x(), m_velocity.y()) > 150) {
-                m_flinging = true;
-                requestFrames();
-            }
-        }
-        return;
-    }
-    if (pixels.isNull()) {
-        return;
-    }
-    m_flinging = false;
-    jumpTo(m_position - pixels.y());
-    if (phase != Qt::NoScrollPhase) {
-        m_samples.erase(std::remove_if(m_samples.begin(), m_samples.end(),
-                                       [now](const auto &s) { return now - s.first >= 100; }),
-                        m_samples.end());
-        m_samples.append({now, pixels});
+    if (m_momentum.running()) {
+        requestFrames();
     }
 }
 
@@ -1271,7 +1235,7 @@ bool PhotoGrid::childMouseEventFilter(QQuickItem *item, QEvent *event) {
     switch (event->type()) {
     case QEvent::MouseButtonPress: {
         auto *mouse = static_cast<QMouseEvent *>(event);
-        m_flinging = false;
+        m_momentum.stop();
         if (mouse->button() == Qt::LeftButton) {
             beginPress(mapFromItem(item, mouse->position()), mouse->modifiers());
         }

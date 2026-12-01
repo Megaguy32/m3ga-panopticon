@@ -37,7 +37,8 @@ add_executable(photos-overview
     cpp/bridge.cpp cpp/bridge.h
     cpp/navigation.cpp cpp/navigation.h
     cpp/photogrid.cpp cpp/photogrid.h
-    cpp/photoview.cpp cpp/photoview.h cpp/momentum.h)
+    cpp/photoview.cpp cpp/photoview.h cpp/momentum.h
+    cpp/kineticscroller.cpp cpp/kineticscroller.h)
 target_compile_definitions(photos-overview PRIVATE PHOTOS_OVERVIEW_VERSION="${PROJECT_VERSION}")
 target_include_directories(photos-overview PRIVATE cpp)
 
@@ -48,8 +49,6 @@ ecm_target_qml_sources(photos-overview SOURCES
     qml/OverviewPage.qml
     qml/PhotoViewerPage.qml
     qml/ShortcutsWindow.qml
-    qml/Fling.qml
-    qml/KineticArea.qml
     qml/ActionItem.qml
     qml/LocationField.qml
     qml/PaneResizer.qml

@@ -17,6 +17,8 @@
 #include <QVariantList>
 #include <QVector>
 
+#include "momentum.h"
+
 class BridgeController;
 
 class PhotoGrid : public QQuickItem {
@@ -318,9 +320,7 @@ private:
     qreal m_target = 0;
     bool m_following = false;
     bool m_cameraHeld = false;
-    bool m_flinging = false;
-    QPointF m_velocity;
-    QVector<std::pair<qint64, QPointF>> m_samples;
+    Momentum m_momentum;
     QElapsedTimer m_clock;
     qint64 m_lastFrame = -1;
     bool m_framesConnected = false;
