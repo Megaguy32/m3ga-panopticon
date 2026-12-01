@@ -7,6 +7,7 @@ mod ffi;
 mod grid;
 mod model;
 mod scan;
+mod scan_notifier;
 mod tree_model;
 
 use std::collections::HashSet;

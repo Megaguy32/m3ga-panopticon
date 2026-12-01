@@ -220,7 +220,6 @@ impl AppCore {
             self.sections.push(FolderSection {
                 heading: format!("{rel}:"),
                 folder_path: dir.to_string(),
-                folder_name: folder_name(dir),
                 is_root,
                 is_flattened: flattened,
                 is_loading: loading,
@@ -264,7 +263,6 @@ impl AppCore {
         self.sections.push(FolderSection {
             heading: format!("Aggregate: {}", parts.join(" + ")),
             folder_path: AGGREGATE_PATH.to_string(),
-            folder_name: "Aggregate".to_string(),
             is_root: true,
             is_flattened: true,
             is_loading: loading,
@@ -325,7 +323,6 @@ impl AppCore {
             let listing = self.listings.get(&root).cloned().unwrap_or_default();
             self.sections.push(FolderSection {
                 heading: ".:".to_string(),
-                folder_name: folder_name(&root),
                 is_root: true,
                 is_flattened: false,
                 is_loading: self.is_loading(),

@@ -3,6 +3,7 @@
 #include "photogrid.h"
 #include "photos_overview/src/grid.cxxqt.h"
 #include "photos_overview/src/tree_model.cxxqt.h"
+#include "photos_overview/src/scan_notifier.cxxqt.h"
 
 #include <algorithm>
 #include <atomic>
@@ -862,9 +863,14 @@ BridgeController::BridgeController(
     m_completion->setCompletionMode(KCompletion::CompletionPopup);
     connect(m_completion, &KCompletion::matches, this, &BridgeController::completionsReady);
 
-    m_poll = new QTimer(this);
-    m_poll->setInterval(120);
-    connect(m_poll, &QTimer::timeout, this, &BridgeController::collectListings);
+    // Scanner threads wake the GUI thread as soon as they have results
+    m_scanNotifier = new ScanNotifier();
+    m_scanNotifier->setParent(this);
+    connect(m_scanNotifier, &ScanNotifier::resultsReady, this, &BridgeController::resultsReady);
+    m_collectLater.setSingleShot(true);
+    connect(&m_collectLater, &QTimer::timeout, this, &BridgeController::collectListings);
+    // Listings may have finished before there was anything to wake
+    collectListings();
 
     syncCurrentPhotoCache(false);
 }
@@ -881,11 +887,6 @@ void BridgeController::watchLoading() {
         }
     }
     const bool loading = rust_core_is_loading(m_core);
-    if (loading && !m_poll->isActive()) {
-        m_poll->start();
-    } else if (!loading) {
-        m_poll->stop();
-    }
     if (loading != m_loading) {
         m_loading = loading;
         emit loadingChanged();
@@ -913,7 +914,22 @@ void BridgeController::showDiskChanges() {
     }
 }
 
+// The first results are shown at once; while a big scan keeps delivering, the
+// view is rebuilt at most every 50 ms so that rendering never starves
+void BridgeController::resultsReady() {
+    if (m_collectLater.isActive()) {
+        return;
+    }
+    const qint64 since = m_lastCollect.isValid() ? m_lastCollect.elapsed() : 1000;
+    if (since >= 50) {
+        collectListings();
+    } else {
+        m_collectLater.start(int(50 - since));
+    }
+}
+
 void BridgeController::collectListings() {
+    m_lastCollect.start();
     if (rust_core_poll(m_core)) {
         showDiskChanges();
     }
@@ -1707,7 +1723,7 @@ void BridgeController::bumpSelectionAndMinimap() {
 
 void BridgeController::syncCurrentPhotoCache(bool emitScroll) {
     setPendingPath(QString());
-    if (m_poll) {
+    if (m_scanNotifier) {
         watchLoading();
     }
     m_cachedIndex = rust_core_current_index(m_core);

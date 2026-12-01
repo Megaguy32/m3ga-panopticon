@@ -123,14 +123,18 @@ impl Scanner {
                     continue;
                 }
                 let send = |listing: Listing, done| {
-                    sender
+                    let sent = sender
                         .send(ScanResult {
                             path: path.clone(),
                             generation,
                             listing,
                             done,
                         })
-                        .is_ok()
+                        .is_ok();
+                    if sent {
+                        crate::scan_notifier::wake();
+                    }
+                    sent
                 };
                 let listing = list_directory(Path::new(&path), &exts, |partial| {
                     wanted() && send(partial.clone(), false)

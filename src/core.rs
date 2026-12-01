@@ -137,7 +137,6 @@ pub struct PhotoEntry {
 pub struct FolderSection {
     pub heading: String,
     pub folder_path: String,
-    pub folder_name: String,
     pub is_root: bool,
     /// Shows the images of all its subfolders as its own.
     pub is_flattened: bool,
