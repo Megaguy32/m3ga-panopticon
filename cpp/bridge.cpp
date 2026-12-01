@@ -1,7 +1,7 @@
 #include "bridge.h"
 #include "navigation.h"
 #include "photogrid.h"
-#include "photos_overview/src/grid.cxxqt.h"
+#include "photos_overview/src/core_api.cxxqt.h"
 #include "photos_overview/src/tree_model.cxxqt.h"
 #include "photos_overview/src/scan_notifier.cxxqt.h"
 
@@ -69,162 +69,16 @@
 #include <KActionCollection>
 #include <KIconTheme>
 
-// ── Extern "C" Rust Core FFI Declarations ────────────────────────────────────
-
-using WriteStrFn = void (*)(void *ctx, const uint8_t *ptr, size_t len);
+// ── Start-up Functions of the Rust Core ──────────────────────────────────────
+// Everything else is called through the generated bridge (src/core_api.rs).
 
 extern "C" {
 void rust_core_add_ext(void *cfg_ptr, const uint8_t *ptr, size_t len);
 void *rust_core_create_from_cfg(void *cfg_ptr);
 void rust_core_destroy(void *core_ptr);
-
-void rust_core_root_path(const AppCore *core, WriteStrFn cb, void *ctx);
-void rust_core_root_name(const AppCore *core, WriteStrFn cb, void *ctx);
-void rust_core_search_query(const AppCore *core, WriteStrFn cb, void *ctx);
-bool rust_core_can_go_up(const AppCore *core);
-bool rust_core_can_go_back(const AppCore *core);
-bool rust_core_can_go_forward(const AppCore *core);
-size_t rust_core_breadcrumbs_count(const AppCore *core);
-void rust_core_breadcrumb_at(const AppCore *core, size_t idx, WriteStrFn cb, void *label_ctx, void *path_ctx);
-
-bool rust_core_is_viewer_mode(const AppCore *core);
-bool rust_core_recursive(const AppCore *core);
-bool rust_core_show_empty_folders(const AppCore *core);
-int32_t rust_core_total_photos(const AppCore *core);
-int32_t rust_core_total_sections(const AppCore *core);
-int32_t rust_core_cell_size(const AppCore *core);
-int32_t rust_core_columns(const AppCore *core);
-
-int32_t rust_core_current_index(const AppCore *core);
-int32_t rust_core_cursor_photo_index(const AppCore *core);
-void rust_core_cursor_folder_path(const AppCore *core, WriteStrFn cb, void *ctx);
-void rust_core_current_photo_info(
-    const AppCore *core,
-    WriteStrFn cb,
-    void *name_ctx,
-    void *path_ctx,
-    void *rel_ctx,
-    void *folder_ctx,
-    void *full_url_ctx,
-    void *size_ctx
-);
-bool rust_core_current_grid_rows(const AppCore *core, int32_t *out_list_row, int32_t *out_header_row);
-
-int32_t rust_core_selected_count(const AppCore *core);
-bool rust_core_is_photo_selected(const AppCore *core, int32_t idx);
-bool rust_core_is_folder_selected(const AppCore *core, const uint8_t *ptr, size_t len);
-bool rust_core_is_folder_collapsed(const AppCore *core, const uint8_t *ptr, size_t len);
-bool rust_core_cleared_banner_visible(const AppCore *core);
-int32_t rust_core_cleared_selection_count(const AppCore *core);
-bool rust_core_show_clear_banner_setting(const AppCore *core);
-void rust_core_set_show_clear_banner_setting(AppCore *core, bool show);
-bool rust_core_undo_selection(AppCore *core);
-bool rust_core_redo_selection(AppCore *core);
-void rust_core_record_selection(AppCore *core);
-bool rust_core_go_up_directory(AppCore *core);
-bool rust_core_tree_raise_top(AppCore *core);
-bool rust_core_tree_lower_top(AppCore *core);
-void rust_core_set_zoom_raw(AppCore *core, double factor);
-void rust_core_dismiss_cleared_banner(AppCore *core);
-
-bool rust_core_is_zoom_explicit(const AppCore *core);
-double rust_core_zoom_factor(const AppCore *core);
-double rust_core_pan_norm_x(const AppCore *core);
-double rust_core_pan_norm_y(const AppCore *core);
-bool rust_core_show_pixel_grid(const AppCore *core);
-
-
-int32_t rust_core_tree_current_index(const AppCore *core);
-bool rust_core_tree_move_up(AppCore *core);
-bool rust_core_tree_move_down(AppCore *core);
-bool rust_core_tree_select_row(AppCore *core, int32_t row);
-bool rust_core_tree_toggle_expand(AppCore *core, int32_t row);
-bool rust_core_tree_expand_or_enter(AppCore *core);
-bool rust_core_tree_collapse_or_parent(AppCore *core);
-int32_t rust_core_tree_activate_row(AppCore *core, int32_t row, int32_t *out_scrolled_row);
-int32_t rust_core_tree_click_row(AppCore *core, int32_t row, int32_t *out_scrolled_row);
-bool rust_core_unselect(AppCore *core);
-void rust_core_cursor_up(AppCore *core, WriteStrFn cb, void *ctx);
-void rust_core_set_view_scroll(AppCore *core, double y);
-double rust_core_take_restore_scroll(AppCore *core);
-bool rust_core_tree_top_is_fs_root(const AppCore *core);
-void rust_core_set_tree_top_is_fs_root(AppCore *core, bool pinned);
-
-void rust_core_collect_selected_paths(const AppCore *core, WriteStrFn cb, void *ctx);
-void rust_core_collect_paste_candidates(const AppCore *core, WriteStrFn cb, void *ctx);
-
-bool rust_core_select_photo(AppCore *core, int32_t idx);
-bool rust_core_click_photo(AppCore *core, int32_t idx, int32_t mode);
-bool rust_core_click_folder(AppCore *core, const uint8_t *ptr, size_t len, int32_t mode);
-bool rust_core_toggle_photo_selection(AppCore *core, int32_t idx);
-bool rust_core_toggle_folder_selection(AppCore *core, const uint8_t *ptr, size_t len);
-bool rust_core_toggle_cursor_selection(AppCore *core);
-bool rust_core_select_all(AppCore *core);
-void rust_core_begin_band(AppCore *core);
-bool rust_core_update_band(
-    AppCore *core, const int32_t *indices, size_t len, const uint8_t *folders, size_t folders_len,
-    int32_t mode
-);
-void rust_core_end_band(AppCore *core, int32_t mode, int32_t last);
-bool rust_core_toggle_folder_collapsed(AppCore *core, const uint8_t *ptr, size_t len);
-bool rust_core_toggle_collapse_selected_or_current(AppCore *core);
-bool rust_core_open_photo_at(AppCore *core, int32_t idx);
-bool rust_core_open_selected_photo(AppCore *core);
-bool rust_core_close_viewer(AppCore *core);
-
-bool rust_core_move_left_mode(AppCore *core, int32_t mode);
-bool rust_core_move_right_mode(AppCore *core, int32_t mode);
-bool rust_core_move_up_mode(AppCore *core, int32_t mode);
-bool rust_core_move_down_mode(AppCore *core, int32_t mode);
-bool rust_core_jump_rows_mode(AppCore *core, ptrdiff_t delta, int32_t mode);
-bool rust_core_move_home_mode(AppCore *core, int32_t mode);
-bool rust_core_move_end_mode(AppCore *core, int32_t mode);
-
-bool rust_core_enter_subfolder(AppCore *core);
-bool rust_core_open_directory(AppCore *core, const uint8_t *ptr, size_t len);
-bool rust_core_go_back(AppCore *core);
-bool rust_core_go_forward(AppCore *core);
-void rust_core_refresh(AppCore *core);
-bool rust_core_poll(AppCore *core);
-bool rust_core_is_loading(const AppCore *core);
-void rust_core_set_blocking(AppCore *core, bool blocking);
-bool rust_core_is_folder_flattened(const AppCore *core, const uint8_t *ptr, size_t len);
-void rust_core_take_unwatched(AppCore *core, size_t limit, WriteStrFn cb, void *ctx);
-bool rust_core_directory_changed(AppCore *core, const uint8_t *ptr, size_t len);
-bool rust_core_file_changed(AppCore *core, const uint8_t *ptr, size_t len);
-void rust_core_toggle_show_hidden(AppCore *core);
-bool rust_core_show_hidden(const AppCore *core);
-bool rust_core_set_columns(AppCore *core, int32_t columns);
-bool rust_core_invert_selection(AppCore *core);
-void rust_core_collect_deletable_paths(const AppCore *core, WriteStrFn cb, void *ctx);
-bool rust_core_toggle_flattened(AppCore *core, const uint8_t *ptr, size_t len);
-bool rust_core_aggregate_selection(AppCore *core, bool recursive);
-bool rust_core_in_aggregate(const AppCore *core);
-void rust_core_toggle_recursive(AppCore *core);
-void rust_core_toggle_empty_folders(AppCore *core);
-void rust_core_set_search_query(AppCore *core, const uint8_t *ptr, size_t len);
-
-bool rust_core_set_viewport_width(AppCore *core, int32_t width);
-bool rust_core_set_cell_size(AppCore *core, int32_t size, int32_t vw);
-
-void rust_core_reset_zoom_to_fit(AppCore *core);
-void rust_core_set_explicit_zoom(AppCore *core, double factor);
-void rust_core_step_zoom(AppCore *core, double cur_scale, double mult);
-bool rust_core_set_pan_norm(AppCore *core, double nx, double ny);
-void rust_core_toggle_pixel_grid(AppCore *core);
 }
 
 namespace {
-
-void write_qstring(void *ctx, const uint8_t *ptr, size_t len) {
-    auto *out = static_cast<QString *>(ctx);
-    *out = QString::fromUtf8(reinterpret_cast<const char *>(ptr), static_cast<qsizetype>(len));
-}
-
-void append_qstringlist(void *ctx, const uint8_t *ptr, size_t len) {
-    auto *list = static_cast<QStringList *>(ctx);
-    list->append(QString::fromUtf8(reinterpret_cast<const char *>(ptr), static_cast<qsizetype>(len)));
-}
 
 QString decode_provider_id(const QString &rawId) {
     const qsizetype qpos = rawId.indexOf(QLatin1Char('?'));
@@ -810,23 +664,21 @@ BridgeController::BridgeController(
     // Load persisted user preferences from QSettings
     QSettings settings(QStringLiteral("KDE"), QStringLiteral("photos-overview"));
     const bool showBanner = settings.value(QStringLiteral("showClearSelectionBanner"), true).toBool();
-    rust_core_set_show_clear_banner_setting(m_core, showBanner);
+    rcore::set_show_clear_banner_setting(*m_core, showBanner);
 
     if (QClipboard *cb = QGuiApplication::clipboard()) {
         connect(cb, &QClipboard::dataChanged, this, &BridgeController::clipboardChanged);
     }
 
-    rust_core_set_tree_top_is_fs_root(
-        m_core, settings.value(QStringLiteral("treeTopIsFsRoot"), false).toBool()
-    );
+    rcore::set_tree_top_is_fs_root(*m_core, settings.value(QStringLiteral("treeTopIsFsRoot"), false).toBool());
 
     m_overviewZoom = qBound(0.6, settings.value(QStringLiteral("overviewZoom"), 1.0).toDouble(), 2.5);
     m_treeZoom = qBound(0.6, settings.value(QStringLiteral("treeZoom"), 1.0).toDouble(), 2.5);
     m_dragIncludesFolders = settings.value(QStringLiteral("dragIncludesFolders"), true).toBool();
-    rust_core_set_cell_size(m_core, qRound(m_imageSize * m_overviewZoom), 0);
+    rcore::set_cell_size(*m_core, qRound(m_imageSize * m_overviewZoom), 0);
 
     setupActions();
-    m_treeCurrentPath = m_treeModel->pathAt(rust_core_tree_current_index(m_core));
+    m_treeCurrentPath = m_treeModel->pathAt(rcore::tree_current_index(*m_core));
 
     m_thumbnailFn = std::move(thumbnailFn);
     m_recent = settings.value(QStringLiteral("recentLocations")).toStringList();
@@ -870,13 +722,12 @@ BridgeController::BridgeController(
 void BridgeController::watchLoading() {
     // Everything listed gets watched, so that it can be trusted from then on.
     if (m_watcher) {
-        QStringList fresh;
-        rust_core_take_unwatched(m_core, 4096, &append_qstringlist, &fresh);
+        const QStringList fresh = rcore::take_unwatched(*m_core, 4096);
         for (const QString &dir : std::as_const(fresh)) {
             m_watcher->addDir(dir, KDirWatch::WatchFiles);
         }
     }
-    const bool loading = rust_core_is_loading(m_core);
+    const bool loading = rcore::is_loading(*m_core);
     if (loading != m_loading) {
         m_loading = loading;
         emit loadingChanged();
@@ -896,10 +747,9 @@ void BridgeController::showDiskChanges() {
     syncCurrentPhotoCache(false);
     setPendingPath(pending);
     if (!hadPhoto && m_cachedIndex >= 0) {
-        int32_t listRow = 0;
-        int32_t headerRow = 0;
-        if (rust_core_current_grid_rows(m_core, &listRow, &headerRow)) {
-            emit ensureVisibleRequested(listRow, headerRow);
+        const rcore::GridRows rows = rcore::current_grid_rows(*m_core);
+        if (rows.valid) {
+            emit ensureVisibleRequested(rows.list_row, rows.header_row);
         }
     }
 }
@@ -920,7 +770,7 @@ void BridgeController::resultsReady() {
 
 void BridgeController::collectListings() {
     m_lastCollect.start();
-    if (rust_core_poll(m_core)) {
+    if (rcore::poll(*m_core)) {
         showDiskChanges();
     }
     watchLoading();
@@ -938,9 +788,7 @@ void BridgeController::applyWatchedChanges() {
             if (m_clearThumbsFn) {
                 m_clearThumbsFn();
             }
-            changedAny |= rust_core_file_changed(
-                m_core, reinterpret_cast<const uint8_t *>(utf8.constData()), static_cast<size_t>(utf8.size())
-            );
+            changedAny |= rcore::file_changed(*m_core, path);
             directories.insert(info.path());
         } else {
             directories.insert(path);
@@ -951,9 +799,7 @@ void BridgeController::applyWatchedChanges() {
     }
     for (const QString &dir : std::as_const(directories)) {
         const QByteArray utf8 = dir.toUtf8();
-        changedAny |= rust_core_directory_changed(
-            m_core, reinterpret_cast<const uint8_t *>(utf8.constData()), static_cast<size_t>(utf8.size())
-        );
+        changedAny |= rcore::directory_changed(*m_core, dir);
         if (!QFileInfo::exists(dir)) {
             m_watcher->removeDir(dir);
         }
@@ -965,14 +811,11 @@ void BridgeController::applyWatchedChanges() {
 }
 
 bool BridgeController::inAggregate() const {
-    return rust_core_in_aggregate(m_core);
+    return rcore::in_aggregate(*m_core);
 }
 
 void BridgeController::toggleFlattened(const QString &folderPath) {
-    const QByteArray utf8 = folderPath.toUtf8();
-    const bool changed = rust_core_toggle_flattened(
-        m_core, reinterpret_cast<const uint8_t *>(utf8.constData()), static_cast<size_t>(utf8.size())
-    );
+    const bool changed = rcore::toggle_flattened(*m_core, folderPath);
     syncSections();
     if (changed) {
         emit statsChanged();
@@ -981,8 +824,8 @@ void BridgeController::toggleFlattened(const QString &folderPath) {
 }
 
 void BridgeController::aggregateSelection(bool recursive) {
-    const bool wasViewer = rust_core_is_viewer_mode(m_core);
-    if (!rust_core_aggregate_selection(m_core, recursive)) {
+    const bool wasViewer = rcore::is_viewer_mode(*m_core);
+    if (!rcore::aggregate_selection(*m_core, recursive)) {
         return;
     }
     syncSections();
@@ -1031,7 +874,7 @@ void BridgeController::setupActions() {
         KActionCollection::setDefaultShortcuts(action, keys);
         connect(action, &QAction::triggered, this, std::move(fn));
     };
-    auto inViewer = [this]() { return rust_core_is_viewer_mode(m_core); };
+    auto inViewer = [this]() { return rcore::is_viewer_mode(*m_core); };
     using K = QKeySequence;
     const int any = AnyContext, grid = OverviewContext, view = ViewerContext, mainView = MainContext,
               tree = TreeContext, panes = OverviewContext | TreeContext;
@@ -1374,19 +1217,19 @@ void BridgeController::resetAllShortcuts() {
 // ── Prime Folder, Breadcrumb Pointer & Escape ────────────────────────────────
 
 bool BridgeController::treeTopIsFsRoot() const {
-    return rust_core_tree_top_is_fs_root(m_core);
+    return rcore::tree_top_is_fs_root(*m_core);
 }
 
 void BridgeController::toggleTreeTop() {
     const bool pinned = !treeTopIsFsRoot();
-    rust_core_set_tree_top_is_fs_root(m_core, pinned);
+    rcore::set_tree_top_is_fs_root(*m_core, pinned);
     QSettings settings(QStringLiteral("KDE"), QStringLiteral("photos-overview"));
     settings.setValue(QStringLiteral("treeTopIsFsRoot"), pinned);
     notifyTree();
 }
 
 void BridgeController::noteScrollPosition(double y) {
-    rust_core_set_view_scroll(m_core, y);
+    rcore::set_view_scroll(*m_core, y);
 }
 
 void BridgeController::setPendingPath(const QString &path) {
@@ -1451,21 +1294,20 @@ bool BridgeController::handleBreadcrumbKey(int key) {
 }
 
 void BridgeController::moveCursorToParent() {
-    QString above;
-    rust_core_cursor_up(m_core, &write_qstring, &above);
+    const QString above = rcore::cursor_up(*m_core);
     if (above.isEmpty()) {
         syncCurrentPhotoCache(true);
     }
 }
 
 void BridgeController::raiseTreeTop() {
-    if (rust_core_tree_raise_top(m_core)) {
+    if (rcore::tree_raise_top(*m_core)) {
         notifyTree();
     }
 }
 
 void BridgeController::lowerTreeTop() {
-    if (rust_core_tree_lower_top(m_core)) {
+    if (rcore::tree_lower_top(*m_core)) {
         notifyTree();
     }
 }
@@ -1486,7 +1328,7 @@ void BridgeController::applyViewZoom(bool tree, double zoom) {
     QSettings settings(QStringLiteral("KDE"), QStringLiteral("photos-overview"));
     settings.setValue(tree ? QStringLiteral("treeZoom") : QStringLiteral("overviewZoom"), zoom);
     if (!tree) {
-        rust_core_set_cell_size(m_core, qRound(m_imageSize * m_overviewZoom), 0);
+        rcore::set_cell_size(*m_core, qRound(m_imageSize * m_overviewZoom), 0);
         emit gridConfigChanged();
     }
     emit viewZoomChanged();
@@ -1523,9 +1365,9 @@ void BridgeController::escape() {
         setPendingPath(QString());
     } else if (m_treeFocused) {
         setTreeVisible(false);
-    } else if (rust_core_is_viewer_mode(m_core) && selectedCount() <= 1) {
+    } else if (rcore::is_viewer_mode(*m_core) && selectedCount() <= 1) {
         closeViewer(); // the one photo on screen is not a selection to drop first
-    } else if (rust_core_unselect(m_core)) {
+    } else if (rcore::unselect(*m_core)) {
         bumpSelectionAndMinimap();
     } else if (inAggregate()) {
         goBack(); // an aggregate is not the main view
@@ -1534,105 +1376,98 @@ void BridgeController::escape() {
 
 QString BridgeController::rootPath() const {
     QString out;
-    rust_core_root_path(m_core, &write_qstring, &out);
+    out = rcore::root_path(*m_core);
     return out;
 }
 
 QString BridgeController::rootName() const {
     QString out;
-    rust_core_root_name(m_core, &write_qstring, &out);
+    out = rcore::root_name(*m_core);
     return out;
 }
 
 QString BridgeController::searchQuery() const {
     QString out;
-    rust_core_search_query(m_core, &write_qstring, &out);
+    out = rcore::search_query(*m_core);
     return out;
 }
 
 bool BridgeController::canGoUp() const {
-    return rust_core_can_go_up(m_core);
+    return rcore::can_go_up(*m_core);
 }
 
 bool BridgeController::canGoBack() const {
-    return rust_core_can_go_back(m_core);
+    return rcore::can_go_back(*m_core);
 }
 
 bool BridgeController::canGoForward() const {
-    return rust_core_can_go_forward(m_core);
+    return rcore::can_go_forward(*m_core);
 }
 
 QVariantList BridgeController::breadcrumbs() const {
     QVariantList list;
-    const size_t n = rust_core_breadcrumbs_count(m_core);
-    list.reserve(static_cast<qsizetype>(n));
-    for (size_t i = 0; i < n; ++i) {
-        QString label, path;
-        rust_core_breadcrumb_at(m_core, i, &write_qstring, &label, &path);
-        QVariantMap m;
-        m.insert(QStringLiteral("label"), label);
-        m.insert(QStringLiteral("path"), path);
-        list.append(m);
+    for (const rcore::Crumb &crumb : rcore::breadcrumbs(*m_core)) {
+        list.append(QVariantMap{{QStringLiteral("label"), crumb.label}, {QStringLiteral("path"), crumb.path}});
     }
     return list;
 }
 
 QString BridgeController::viewMode() const {
-    return rust_core_is_viewer_mode(m_core) ? QStringLiteral("viewer") : QStringLiteral("overview");
+    return rcore::is_viewer_mode(*m_core) ? QStringLiteral("viewer") : QStringLiteral("overview");
 }
 
 bool BridgeController::recursive() const {
-    return rust_core_recursive(m_core);
+    return rcore::recursive(*m_core);
 }
 
 bool BridgeController::showEmptyFolders() const {
-    return rust_core_show_empty_folders(m_core);
+    return rcore::show_empty_folders(*m_core);
 }
 
 int BridgeController::totalPhotos() const {
-    return rust_core_total_photos(m_core);
+    return rcore::total_photos(*m_core);
 }
 
 int BridgeController::totalSections() const {
-    return rust_core_total_sections(m_core);
+    return rcore::total_sections(*m_core);
 }
 
 int BridgeController::cellSize() const {
-    return rust_core_cell_size(m_core);
+    return rcore::cell_size(*m_core);
 }
 
 int BridgeController::columns() const {
-    return rust_core_columns(m_core);
+    return rcore::columns(*m_core);
 }
 
 int BridgeController::cursorPhotoIndex() const {
-    return rust_core_cursor_photo_index(m_core);
+    return rcore::cursor_photo_index(*m_core);
 }
 
 QString BridgeController::cursorFolderPath() const {
     QString out;
-    rust_core_cursor_folder_path(m_core, &write_qstring, &out);
+    out = rcore::cursor_folder_path(*m_core);
     return out;
 }
 
 int BridgeController::selectedCount() const {
-    return rust_core_selected_count(m_core);
+    return rcore::selected_count(*m_core);
 }
 
 bool BridgeController::clearedBannerVisible() const {
-    return rust_core_cleared_banner_visible(m_core);
+    return rcore::cleared_banner_visible(*m_core);
 }
 
 int BridgeController::clearedSelectionCount() const {
-    return rust_core_cleared_selection_count(m_core);
+    return rcore::cleared_selection_count(*m_core);
 }
 
 bool BridgeController::showClearSelectionBanner() const {
-    return rust_core_show_clear_banner_setting(m_core);
+    return rcore::show_clear_banner_setting(*m_core);
 }
 
 int BridgeController::treeCurrentIndex() const {
-    return rust_core_tree_current_index(m_core);
+    return rcore::tree_current_index(*m_core);
 }
 
 bool BridgeController::hasClipboardFiles() const {
@@ -1642,61 +1477,48 @@ bool BridgeController::hasClipboardFiles() const {
 }
 
 QString BridgeController::zoomMode() const {
-    return rust_core_is_zoom_explicit(m_core) ? QStringLiteral("explicit") : QStringLiteral("fit");
+    return rcore::is_zoom_explicit(*m_core) ? QStringLiteral("explicit") : QStringLiteral("fit");
 }
 
 double BridgeController::zoomFactor() const {
-    return rust_core_zoom_factor(m_core);
+    return rcore::zoom_factor(*m_core);
 }
 
 int BridgeController::zoomPercent() const {
-    return static_cast<int>(std::lround(rust_core_zoom_factor(m_core) * 100.0));
+    return static_cast<int>(std::lround(rcore::zoom_factor(*m_core) * 100.0));
 }
 
 double BridgeController::panNormX() const {
-    return rust_core_pan_norm_x(m_core);
+    return rcore::pan_norm_x(*m_core);
 }
 
 double BridgeController::panNormY() const {
-    return rust_core_pan_norm_y(m_core);
+    return rcore::pan_norm_y(*m_core);
 }
 
 bool BridgeController::showPixelGrid() const {
-    return rust_core_show_pixel_grid(m_core);
+    return rcore::show_pixel_grid(*m_core);
 }
 
 bool BridgeController::isPhotoSelected(int idx) const {
-    return rust_core_is_photo_selected(m_core, idx);
+    return rcore::is_photo_selected(*m_core, idx);
 }
 
 bool BridgeController::isFolderSelected(const QString &folderPath) const {
-    const QByteArray utf8 = folderPath.toUtf8();
-    return rust_core_is_folder_selected(
-        m_core,
-        reinterpret_cast<const uint8_t *>(utf8.constData()),
-        static_cast<size_t>(utf8.size())
-    );
+    return rcore::is_folder_selected(*m_core, folderPath);
 }
 
 bool BridgeController::isFolderCollapsed(const QString &folderPath) const {
-    const QByteArray utf8 = folderPath.toUtf8();
-    return rust_core_is_folder_collapsed(
-        m_core,
-        reinterpret_cast<const uint8_t *>(utf8.constData()),
-        static_cast<size_t>(utf8.size())
-    );
+    return rcore::is_folder_collapsed(*m_core, folderPath);
 }
 
 bool BridgeController::isFolderFlattened(const QString &folderPath) const {
-    const QByteArray utf8 = folderPath.toUtf8();
-    return rust_core_is_folder_flattened(
-        m_core, reinterpret_cast<const uint8_t *>(utf8.constData()), static_cast<size_t>(utf8.size())
-    );
+    return rcore::is_folder_flattened(*m_core, folderPath);
 }
 
 // The grid re-reads its sections only when what it shows has changed
 void BridgeController::syncSections() {
-    const uint64_t signature = grid_signature(*m_core);
+    const uint64_t signature = rcore::grid_signature(*m_core);
     if (signature != m_sectionsSignature) {
         m_sectionsSignature = signature;
         emit sectionsChanged();
@@ -1704,7 +1526,7 @@ void BridgeController::syncSections() {
 }
 
 void BridgeController::bumpSelectionAndMinimap() {
-    rust_core_record_selection(m_core);
+    rcore::record_selection(*m_core);
     ++m_selectionRevision;
     ++m_minimapRevision;
     emit selectionChanged();
@@ -1716,7 +1538,7 @@ void BridgeController::syncCurrentPhotoCache(bool emitScroll) {
     if (m_scanNotifier) {
         watchLoading();
     }
-    m_cachedIndex = rust_core_current_index(m_core);
+    m_cachedIndex = rcore::current_index(*m_core);
     m_curName.clear();
     m_curPath.clear();
     m_curRel.clear();
@@ -1727,16 +1549,13 @@ void BridgeController::syncCurrentPhotoCache(bool emitScroll) {
     m_curImgHeight = 0;
 
     if (m_cachedIndex >= 0) {
-        rust_core_current_photo_info(
-            m_core,
-            &write_qstring,
-            &m_curName,
-            &m_curPath,
-            &m_curRel,
-            &m_curFolder,
-            &m_curFullUrl,
-            &m_curSizeText
-        );
+        const rcore::PhotoInfo info = rcore::current_photo_info(*m_core);
+        m_curName = info.name;
+        m_curPath = info.path;
+        m_curRel = info.rel_folder;
+        m_curFolder = info.folder;
+        m_curFullUrl = info.full_url;
+        m_curSizeText = info.size_text;
 
         QImageReader reader(m_curPath);
         reader.setAutoTransform(true);
@@ -1754,10 +1573,9 @@ void BridgeController::syncCurrentPhotoCache(bool emitScroll) {
     bumpSelectionAndMinimap();
 
     if (emitScroll) {
-        int32_t listRow = 0;
-        int32_t headerRow = 0;
-        if (rust_core_current_grid_rows(m_core, &listRow, &headerRow)) {
-            emit ensureVisibleRequested(listRow, headerRow);
+        const rcore::GridRows rows = rcore::current_grid_rows(*m_core);
+        if (rows.valid) {
+            emit ensureVisibleRequested(rows.list_row, rows.header_row);
         }
     }
 }
@@ -1765,22 +1583,19 @@ void BridgeController::syncCurrentPhotoCache(bool emitScroll) {
 // ── Selection & Collapse Slots ───────────────────────────────────────────────
 
 void BridgeController::selectPhoto(int index) {
-    rust_core_select_photo(m_core, index);
+    rcore::select_photo(*m_core, index);
     syncCurrentPhotoCache(true);
 }
 
 void BridgeController::clickPhoto(int index, int mode) {
-    if (rust_core_click_photo(m_core, index, mode)) {
+    if (rcore::click_photo(*m_core, index, mode)) {
         syncCurrentPhotoCache(true);
     }
 }
 
 void BridgeController::clickFolder(const QString &folderPath, int mode) {
     const QByteArray utf8 = folderPath.toUtf8();
-    if (rust_core_click_folder(
-            m_core,
-            reinterpret_cast<const uint8_t *>(utf8.constData()),
-            static_cast<size_t>(utf8.size()),
+    if (rcore::click_folder(*m_core, folderPath,
             mode
         )) {
         syncCurrentPhotoCache(true);
@@ -1788,24 +1603,20 @@ void BridgeController::clickFolder(const QString &folderPath, int mode) {
 }
 
 void BridgeController::togglePhotoSelection(int index) {
-    if (rust_core_toggle_photo_selection(m_core, index)) {
+    if (rcore::toggle_photo_selection(*m_core, index)) {
         syncCurrentPhotoCache(false);
     }
 }
 
 void BridgeController::toggleFolderSelection(const QString &folderPath) {
     const QByteArray utf8 = folderPath.toUtf8();
-    if (rust_core_toggle_folder_selection(
-            m_core,
-            reinterpret_cast<const uint8_t *>(utf8.constData()),
-            static_cast<size_t>(utf8.size())
-        )) {
+    if (rcore::toggle_folder_selection(*m_core, folderPath)) {
         syncCurrentPhotoCache(false);
     }
 }
 
 void BridgeController::toggleCursorSelection() {
-    if (rust_core_toggle_cursor_selection(m_core)) {
+    if (rcore::toggle_cursor_selection(*m_core)) {
         bumpSelectionAndMinimap();
     }
 }
@@ -1823,8 +1634,8 @@ QList<QUrl> BridgeController::actionUrls(bool destructive) const {
                 || (folder != QStringLiteral("/") && folder != QDir::homePath() && folder != rootPath()))) {
             paths.append(folder);
         }
-    } else if (destructive && !rust_core_is_viewer_mode(m_core)) {
-        rust_core_collect_deletable_paths(m_core, &append_qstringlist, &paths);
+    } else if (destructive && !rcore::is_viewer_mode(*m_core)) {
+        paths = rcore::deletable_paths(*m_core);
     } else {
         paths = operationPaths();
     }
@@ -1884,7 +1695,7 @@ void BridgeController::createFolder() {
         folder = treeCurrentFolder();
     } else {
         QStringList candidates;
-        rust_core_collect_paste_candidates(m_core, &append_qstringlist, &candidates);
+        candidates = rcore::paste_candidates(*m_core);
         folder = candidates.value(0, rootPath());
     }
     auto *menu = new KNewFileMenu(this);
@@ -1939,11 +1750,11 @@ void BridgeController::dropOnto(QDropEvent *event, const QString &folder) {
 }
 
 bool BridgeController::showHidden() const {
-    return rust_core_show_hidden(m_core);
+    return rcore::show_hidden(*m_core);
 }
 
 void BridgeController::toggleShowHidden() {
-    rust_core_toggle_show_hidden(m_core);
+    rcore::toggle_show_hidden(*m_core);
     syncSections();
     emit statsChanged();
     notifyTree();
@@ -1951,13 +1762,13 @@ void BridgeController::toggleShowHidden() {
 }
 
 void BridgeController::deselectAll() {
-    if (rust_core_unselect(m_core)) {
+    if (rcore::unselect(*m_core)) {
         bumpSelectionAndMinimap();
     }
 }
 
 void BridgeController::invertSelection() {
-    if (rust_core_invert_selection(m_core)) {
+    if (rcore::invert_selection(*m_core)) {
         bumpSelectionAndMinimap();
     }
 }
@@ -1986,10 +1797,9 @@ void BridgeController::focusMainView() {
     setPendingPath(QString());
     setTreeFocused(false);
     emit focusMainRequested(); // drops Tab focus and any text editing
-    int32_t listRow = 0;
-    int32_t headerRow = 0;
-    if (rust_core_current_grid_rows(m_core, &listRow, &headerRow)) {
-        emit ensureVisibleRequested(listRow, headerRow);
+    const rcore::GridRows rows = rcore::current_grid_rows(*m_core);
+    if (rows.valid) {
+        emit ensureVisibleRequested(rows.list_row, rows.header_row);
     }
 }
 
@@ -2048,13 +1858,13 @@ void BridgeController::rememberLocation() {
 }
 
 void BridgeController::selectAll() {
-    if (rust_core_select_all(m_core)) {
+    if (rcore::select_all(*m_core)) {
         bumpSelectionAndMinimap();
     }
 }
 
 void BridgeController::beginBandSelection() {
-    rust_core_begin_band(m_core);
+    rcore::begin_band(*m_core);
     bumpSelectionAndMinimap();
 }
 
@@ -2066,11 +1876,8 @@ void BridgeController::updateBandSelection(
     for (const QVariant &v : indices) {
         covered.push_back(v.toInt());
     }
-    const QByteArray joined = m_dragIncludesFolders ? folders.join(QChar(u'\0')).toUtf8() : QByteArray();
-    if (rust_core_update_band(
-            m_core, covered.data(), covered.size(),
-            reinterpret_cast<const uint8_t *>(joined.constData()), static_cast<size_t>(joined.size()), mode
-        )) {
+    const rust::Slice<const int32_t> slice(covered.data(), covered.size());
+    if (rcore::update_band(*m_core, slice, m_dragIncludesFolders ? folders : QStringList(), mode)) {
         bumpSelectionAndMinimap();
     }
 }
@@ -2171,17 +1978,13 @@ void BridgeController::startFileDrag() {
 }
 
 void BridgeController::endBandSelection(int mode, int lastIndex) {
-    rust_core_end_band(m_core, mode, lastIndex);
+    rcore::end_band(*m_core, mode, lastIndex);
     syncCurrentPhotoCache(false);
 }
 
 void BridgeController::toggleFolderCollapsed(const QString &folderPath) {
     const QByteArray utf8 = folderPath.toUtf8();
-    const bool ok = rust_core_toggle_folder_collapsed(
-        m_core,
-        reinterpret_cast<const uint8_t *>(utf8.constData()),
-        static_cast<size_t>(utf8.size())
-    );
+    const bool ok = rcore::toggle_folder_collapsed(*m_core, folderPath);
     syncSections();
     if (ok) {
         syncCurrentPhotoCache(true);
@@ -2189,7 +1992,7 @@ void BridgeController::toggleFolderCollapsed(const QString &folderPath) {
 }
 
 void BridgeController::toggleCollapseSelectedOrCurrent() {
-    const bool ok = rust_core_toggle_collapse_selected_or_current(m_core);
+    const bool ok = rcore::toggle_collapse_selected_or_current(*m_core);
     syncSections();
     if (ok) {
         syncCurrentPhotoCache(true);
@@ -2197,24 +2000,24 @@ void BridgeController::toggleCollapseSelectedOrCurrent() {
 }
 
 void BridgeController::undoSelection() {
-    if (rust_core_undo_selection(m_core)) {
+    if (rcore::undo_selection(*m_core)) {
         bumpSelectionAndMinimap();
     }
 }
 
 void BridgeController::redoSelection() {
-    if (rust_core_redo_selection(m_core)) {
+    if (rcore::redo_selection(*m_core)) {
         bumpSelectionAndMinimap();
     }
 }
 
 void BridgeController::dismissClearedBanner() {
-    rust_core_dismiss_cleared_banner(m_core);
+    rcore::dismiss_cleared_banner(*m_core);
     bumpSelectionAndMinimap();
 }
 
 void BridgeController::setShowClearSelectionBanner(bool show) {
-    rust_core_set_show_clear_banner_setting(m_core, show);
+    rcore::set_show_clear_banner_setting(*m_core, show);
     QSettings settings(QStringLiteral("KDE"), QStringLiteral("photos-overview"));
     settings.setValue(QStringLiteral("showClearSelectionBanner"), show);
     emit settingsChanged();
@@ -2277,13 +2080,13 @@ void BridgeController::notifyTree() {
 }
 
 void BridgeController::treeMoveUp() {
-    if (rust_core_tree_move_up(m_core)) {
+    if (rcore::tree_move_up(*m_core)) {
         notifyTree();
     }
 }
 
 void BridgeController::treeMoveDown() {
-    if (rust_core_tree_move_down(m_core)) {
+    if (rcore::tree_move_down(*m_core)) {
         notifyTree();
     }
 }
@@ -2297,37 +2100,38 @@ void BridgeController::treeMoveBy(int delta) {
 }
 
 void BridgeController::treeExpandOrEnter() {
-    if (rust_core_tree_expand_or_enter(m_core)) {
+    if (rcore::tree_expand_or_enter(*m_core)) {
         notifyTree();
     }
 }
 
 void BridgeController::treeCollapseOrParent() {
-    if (rust_core_tree_collapse_or_parent(m_core)) {
+    if (rcore::tree_collapse_or_parent(*m_core)) {
         notifyTree();
     }
 }
 
 void BridgeController::treeSelectRow(int row) {
-    if (rust_core_tree_select_row(m_core, row)) {
+    if (rcore::tree_select_row(*m_core, row)) {
         notifyTree();
     }
 }
 
 void BridgeController::treeToggleExpand(int row) {
-    if (rust_core_tree_toggle_expand(m_core, row)) {
+    if (rcore::tree_toggle_expand(*m_core, row)) {
         notifyTree();
     }
 }
 
 // Runs a tree navigation that may scroll the overview or change the prime folder.
-void BridgeController::treeNavigate(const std::function<int(int32_t *)> &call) {
-    const bool wasViewer = rust_core_is_viewer_mode(m_core);
-    int32_t scrolledRow = -1;
-    const int result = call(&scrolledRow);
+void BridgeController::treeNavigate(const std::function<rcore::TreeActivation()> &call) {
+    const bool wasViewer = rcore::is_viewer_mode(*m_core);
+    const rcore::TreeActivation activation = call();
+    const int result = activation.code;
+    const int scrolledRow = activation.scrolled_row;
     syncSections();
 
-    const bool isViewer = rust_core_is_viewer_mode(m_core);
+    const bool isViewer = rcore::is_viewer_mode(*m_core);
     if (wasViewer != isViewer) {
         emit viewModeChanged();
     }
@@ -2345,17 +2149,17 @@ void BridgeController::treeNavigate(const std::function<int(int32_t *)> &call) {
 }
 
 void BridgeController::treeClickRow(int row) {
-    treeNavigate([this, row](int32_t *out) { return rust_core_tree_click_row(m_core, row, out); });
+    treeNavigate([this, row] { return rcore::tree_click_row(*m_core, row); });
 }
 
 void BridgeController::treeActivateRow(int row) {
     // Entering hands the keyboard to the folder in the main view, so that the
     // next Enter opens it there and makes it the prime folder
     bool shown = false;
-    treeNavigate([this, row, &shown](int32_t *out) {
-        const int result = rust_core_tree_activate_row(m_core, row, out);
-        shown = result == 1 || result == 2;
-        return result;
+    treeNavigate([this, row, &shown] {
+        const rcore::TreeActivation activation = rcore::tree_activate_row(*m_core, row);
+        shown = activation.code == 1 || activation.code == 2;
+        return activation;
     });
     if (shown) {
         setTreeFocused(false);
@@ -2393,12 +2197,12 @@ void BridgeController::copyImageAt(const QString &filePath) {
 // What file operations act on: the photo on screen, or the overview's selection.
 QStringList BridgeController::operationPaths() const {
     QStringList paths;
-    if (rust_core_is_viewer_mode(m_core)) {
+    if (rcore::is_viewer_mode(*m_core)) {
         if (!m_curPath.isEmpty()) {
             paths.append(m_curPath);
         }
     } else {
-        rust_core_collect_selected_paths(m_core, &append_qstringlist, &paths);
+        paths = rcore::selected_paths(*m_core);
     }
     return paths;
 }
@@ -2528,7 +2332,7 @@ void BridgeController::pasteFiles() {
     }
 
     QStringList candidates;
-    rust_core_collect_paste_candidates(m_core, &append_qstringlist, &candidates);
+    candidates = rcore::paste_candidates(*m_core);
     if (candidates.isEmpty()) {
         candidates.append(rootPath());
     }
@@ -2619,7 +2423,7 @@ void BridgeController::executePasteToTargets(
 // ── Navigation & View Mode Slots ─────────────────────────────────────────────
 
 void BridgeController::openPhotoAt(int index) {
-    const bool modeChanged = rust_core_open_photo_at(m_core, index);
+    const bool modeChanged = rcore::open_photo_at(*m_core, index);
     syncCurrentPhotoCache(true);
     if (modeChanged) {
         emit viewModeChanged();
@@ -2627,14 +2431,14 @@ void BridgeController::openPhotoAt(int index) {
 }
 
 void BridgeController::openSelectedPhoto() {
-    const bool wasViewer = rust_core_is_viewer_mode(m_core);
+    const bool wasViewer = rcore::is_viewer_mode(*m_core);
     const QString prevRoot = rootPath();
-    const bool changed = rust_core_open_selected_photo(m_core);
+    const bool changed = rcore::open_selected_photo(*m_core);
     syncSections();
 
     if (changed) {
         notifyTree();
-        if (rust_core_is_viewer_mode(m_core) != wasViewer) {
+        if (rcore::is_viewer_mode(*m_core) != wasViewer) {
             emit viewModeChanged();
         }
         if (rootPath() != prevRoot) {
@@ -2646,18 +2450,17 @@ void BridgeController::openSelectedPhoto() {
 }
 
 void BridgeController::closeViewer() {
-    if (rust_core_close_viewer(m_core)) {
+    if (rcore::close_viewer(*m_core)) {
         emit viewModeChanged();
-        int32_t listRow = 0;
-        int32_t headerRow = 0;
-        if (rust_core_current_grid_rows(m_core, &listRow, &headerRow)) {
-            emit ensureVisibleRequested(listRow, headerRow);
+        const rcore::GridRows rows = rcore::current_grid_rows(*m_core);
+        if (rows.valid) {
+            emit ensureVisibleRequested(rows.list_row, rows.header_row);
         }
     }
 }
 
 void BridgeController::toggleViewMode() {
-    if (rust_core_is_viewer_mode(m_core)) {
+    if (rcore::is_viewer_mode(*m_core)) {
         closeViewer();
     } else {
         openSelectedPhoto();
@@ -2665,57 +2468,57 @@ void BridgeController::toggleViewMode() {
 }
 
 void BridgeController::moveLeft(int mode) {
-    if (rust_core_move_left_mode(m_core, mode)) {
+    if (rcore::move_left(*m_core, mode)) {
         syncCurrentPhotoCache(true);
     }
 }
 
 void BridgeController::moveRight(int mode) {
-    if (rust_core_move_right_mode(m_core, mode)) {
+    if (rcore::move_right(*m_core, mode)) {
         syncCurrentPhotoCache(true);
     }
 }
 
 void BridgeController::moveUp(int mode) {
-    if (rust_core_move_up_mode(m_core, mode)) {
+    if (rcore::move_up(*m_core, mode)) {
         syncCurrentPhotoCache(true);
     }
 }
 
 void BridgeController::moveDown(int mode) {
-    if (rust_core_move_down_mode(m_core, mode)) {
+    if (rcore::move_down(*m_core, mode)) {
         syncCurrentPhotoCache(true);
     }
 }
 
 void BridgeController::movePageUp(int mode) {
-    if (rust_core_jump_rows_mode(m_core, -5, mode)) {
+    if (rcore::jump_rows(*m_core, -5, mode)) {
         syncCurrentPhotoCache(true);
     }
 }
 
 void BridgeController::movePageDown(int mode) {
-    if (rust_core_jump_rows_mode(m_core, 5, mode)) {
+    if (rcore::jump_rows(*m_core, 5, mode)) {
         syncCurrentPhotoCache(true);
     }
 }
 
 void BridgeController::moveHome(int mode) {
-    if (rust_core_move_home_mode(m_core, mode)) {
+    if (rcore::move_home(*m_core, mode)) {
         syncCurrentPhotoCache(true);
     }
 }
 
 void BridgeController::moveEnd(int mode) {
-    if (rust_core_move_end_mode(m_core, mode)) {
+    if (rcore::move_end(*m_core, mode)) {
         syncCurrentPhotoCache(true);
     }
 }
 
 // Alt+Up in the main view: the parent becomes the prime folder.
 void BridgeController::goUpDirectory() {
-    const bool wasViewer = rust_core_is_viewer_mode(m_core);
-    const bool ok = rust_core_go_up_directory(m_core);
+    const bool wasViewer = rcore::is_viewer_mode(*m_core);
+    const bool ok = rcore::go_up_directory(*m_core);
     syncSections();
     if (ok) {
         if (wasViewer) {
@@ -2729,8 +2532,8 @@ void BridgeController::goUpDirectory() {
 }
 
 void BridgeController::enterCurrentPhotoSubfolder() {
-    const bool wasViewer = rust_core_is_viewer_mode(m_core);
-    const bool ok = rust_core_enter_subfolder(m_core);
+    const bool wasViewer = rcore::is_viewer_mode(*m_core);
+    const bool ok = rcore::enter_subfolder(*m_core);
     syncSections();
     if (ok) {
         if (wasViewer) {
@@ -2762,13 +2565,8 @@ void BridgeController::openDirectory(const QString &pathOrUrl) {
     if (target.isFile()) {
         local = target.path();
     }
-    const QByteArray utf8 = local.toUtf8();
-    const bool wasViewer = rust_core_is_viewer_mode(m_core);
-    const bool ok = rust_core_open_directory(
-        m_core,
-        reinterpret_cast<const uint8_t *>(utf8.constData()),
-        static_cast<size_t>(utf8.size())
-    );
+    const bool wasViewer = rcore::is_viewer_mode(*m_core);
+    const bool ok = rcore::open_directory(*m_core, local);
     syncSections();
     if (ok) {
         if (wasViewer) {
@@ -2782,8 +2580,8 @@ void BridgeController::openDirectory(const QString &pathOrUrl) {
 }
 
 void BridgeController::goInHistory(bool forward) {
-    const bool wasViewer = rust_core_is_viewer_mode(m_core);
-    const bool ok = forward ? rust_core_go_forward(m_core) : rust_core_go_back(m_core);
+    const bool wasViewer = rcore::is_viewer_mode(*m_core);
+    const bool ok = forward ? rcore::go_forward(*m_core) : rcore::go_back(*m_core);
     syncSections();
     if (!ok) {
         return;
@@ -2794,7 +2592,7 @@ void BridgeController::goInHistory(bool forward) {
     emit rootPathChanged();
     emit statsChanged();
     notifyTree();
-    const double scroll = rust_core_take_restore_scroll(m_core);
+    const double scroll = rcore::take_restore_scroll(*m_core);
     syncCurrentPhotoCache(scroll < 0);
     if (scroll >= 0) {
         emit restoreScrollRequested(scroll);
@@ -2813,7 +2611,7 @@ void BridgeController::refresh() {
     if (m_clearThumbsFn) {
         m_clearThumbsFn();
     }
-    rust_core_refresh(m_core);
+    rcore::refresh(*m_core);
     syncSections();
     emit statsChanged();
     notifyTree();
@@ -2821,7 +2619,7 @@ void BridgeController::refresh() {
 }
 
 void BridgeController::toggleRecursive() {
-    rust_core_toggle_recursive(m_core);
+    rcore::toggle_recursive(*m_core);
     syncSections();
     emit statsChanged();
     notifyTree();
@@ -2829,7 +2627,7 @@ void BridgeController::toggleRecursive() {
 }
 
 void BridgeController::toggleShowEmptyFolders() {
-    rust_core_toggle_empty_folders(m_core);
+    rcore::toggle_empty_folders(*m_core);
     syncSections();
     emit statsChanged();
     notifyTree();
@@ -2837,12 +2635,7 @@ void BridgeController::toggleShowEmptyFolders() {
 }
 
 void BridgeController::setSearchQuery(const QString &query) {
-    const QByteArray utf8 = query.toUtf8();
-    rust_core_set_search_query(
-        m_core,
-        reinterpret_cast<const uint8_t *>(utf8.constData()),
-        static_cast<size_t>(utf8.size())
-    );
+    rcore::set_search_query(*m_core, query);
     syncSections();
     emit statsChanged();
     notifyTree();
@@ -2854,10 +2647,10 @@ void BridgeController::setViewportWidth(int width) {
         return;
     }
     m_viewportWidth = width;
-    if (rust_core_columns(m_core) == qMax(1, (width - 84) / (rust_core_cell_size(m_core) + 10))) {
+    if (rcore::columns(*m_core) == qMax(1, (width - 84) / (rcore::cell_size(*m_core) + 10))) {
         return;
     }
-    const bool changed = rust_core_set_viewport_width(m_core, width);
+    const bool changed = rcore::set_viewport_width(*m_core, width);
     syncSections();
     if (changed) {
         emit gridConfigChanged();
@@ -2868,7 +2661,7 @@ void BridgeController::setViewportWidth(int width) {
 
 bool BridgeController::resizeCells(int viewportWidth) {
     const bool changed =
-        rust_core_set_cell_size(m_core, qRound(m_imageSize * m_overviewZoom), viewportWidth);
+        rcore::set_cell_size(*m_core, qRound(m_imageSize * m_overviewZoom), viewportWidth);
     syncSections();
     if (changed) {
         emit gridConfigChanged();
@@ -2879,7 +2672,7 @@ bool BridgeController::resizeCells(int viewportWidth) {
 }
 
 void BridgeController::setColumns(int columns) {
-    if (rust_core_set_columns(m_core, columns)) {
+    if (rcore::set_columns(*m_core, columns)) {
         syncSections();
         emit gridConfigChanged();
         ++m_minimapRevision;
@@ -2901,34 +2694,34 @@ void BridgeController::setCellSize(int size, int viewportWidth) {
 }
 
 void BridgeController::setZoomRaw(double factor) {
-    rust_core_set_zoom_raw(m_core, factor);
+    rcore::set_zoom_raw(*m_core, factor);
     emit zoomChanged();
 }
 
 void BridgeController::resetZoomToFit() {
-    rust_core_reset_zoom_to_fit(m_core);
+    rcore::reset_zoom_to_fit(*m_core);
     emit zoomChanged();
     emit panChanged();
 }
 
 void BridgeController::setExplicitZoom(double factor) {
-    rust_core_set_explicit_zoom(m_core, factor);
+    rcore::set_explicit_zoom(*m_core, factor);
     emit zoomChanged();
 }
 
 void BridgeController::stepZoom(double currentEffectiveScale, double multiplier) {
-    rust_core_step_zoom(m_core, currentEffectiveScale, multiplier);
+    rcore::step_zoom(*m_core, currentEffectiveScale, multiplier);
     emit zoomChanged();
 }
 
 void BridgeController::setPanNorm(double normX, double normY) {
-    if (rust_core_set_pan_norm(m_core, normX, normY)) {
+    if (rcore::set_pan_norm(*m_core, normX, normY)) {
         emit panChanged();
     }
 }
 
 void BridgeController::togglePixelGrid() {
-    rust_core_toggle_pixel_grid(m_core);
+    rcore::toggle_pixel_grid(*m_core);
     emit pixelGridChanged();
 }
 
@@ -3315,7 +3108,7 @@ extern "C" int cpp_run_kirigami_app(
     });
     // The self-test expects folders to be listed by the time a call returns.
     if (self_test_mode) {
-        rust_core_set_blocking(core, true);
+        rcore::set_blocking(*core, true);
     }
     WindowKeyFilter keyFilter(win, &controller, &navigator, &engine);
     win->installEventFilter(&keyFilter);

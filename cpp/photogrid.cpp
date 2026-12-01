@@ -13,7 +13,7 @@
 #include <cmath>
 
 #include "bridge.h"
-#include "photos_overview/src/grid.cxxqt.h"
+#include "photos_overview/src/core_api.cxxqt.h"
 
 namespace {
 
@@ -102,7 +102,7 @@ void PhotoGrid::setController(QObject *object) {
         if (m_needLayout) {
             layout();
         }
-        const QString path = QString::fromStdString(std::string(grid_row_folder(*m_ctrl->core(), row)));
+        const QString path = rcore::grid_row_folder(*m_ctrl->core(), row);
         const QRectF area = sectionRect(path);
         if (!area.isNull()) {
             smoothTo(area.y());
@@ -326,27 +326,26 @@ void PhotoGrid::reload() {
     if (!m_pendingAnchor.valid) {
         m_pendingAnchor = currentAnchor();
     }
-    auto text = [](const rust::String &value) { return QString::fromUtf8(value.data(), qsizetype(value.size())); };
     QVector<Section> next;
-    const rust::Vec<GridSection> sections = grid_sections(*m_ctrl->core());
+    const rust::Vec<rcore::GridSection> sections = rcore::grid_sections(*m_ctrl->core());
     next.reserve(qsizetype(sections.size()));
-    for (const GridSection &g : sections) {
+    for (const rcore::GridSection &g : sections) {
         Section s;
-        s.heading = text(g.heading);
-        s.folderPath = text(g.folder_path);
+        s.heading = g.heading;
+        s.folderPath = g.folder_path;
         s.directCount = g.direct_count;
         s.isRoot = g.is_root;
         s.sectionIndex = g.section_index;
         s.collapsed = g.collapsed;
         s.loading = g.loading;
         s.flattened = g.flattened;
-        for (const GridChild &child : g.children) {
-            s.childDirs.append(QVariantMap{{QStringLiteral("name"), text(child.name)},
-                                           {QStringLiteral("path"), text(child.path)}});
+        for (const rcore::GridChild &child : g.children) {
+            s.childDirs.append(QVariantMap{{QStringLiteral("name"), child.name},
+                                           {QStringLiteral("path"), child.path}});
         }
         s.photos.reserve(qsizetype(g.photos.size()));
-        for (const GridPhoto &p : g.photos) {
-            s.photos.append({p.index, text(p.name), text(p.path), text(p.thumb)});
+        for (const rcore::GridPhoto &p : g.photos) {
+            s.photos.append({p.index, p.name, p.path, p.thumb});
         }
         next.append(std::move(s));
     }

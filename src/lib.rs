@@ -3,7 +3,7 @@ extern crate cxx_qt;
 extern crate cxx_qt_lib;
 
 mod core;
-mod ffi;
+mod core_api;
 mod grid;
 mod model;
 mod scan;
@@ -36,6 +36,27 @@ extern "C" {
         screenshot_dir_ptr: *const u8,
         screenshot_dir_len: usize,
     ) -> c_int;
+}
+
+/// Adds an image format Qt can read (called for each before the core exists).
+///
+/// # Safety
+/// `cfg_ptr` must point to a live `PendingInitConfig`; `ptr` to `len` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_add_ext(cfg_ptr: *mut c_void, ptr: *const u8, len: usize) {
+    let cfg = unsafe { &mut *(cfg_ptr as *mut PendingInitConfig) };
+    let bytes = if ptr.is_null() || len == 0 {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(ptr, len) }
+    };
+    let ext = String::from_utf8_lossy(bytes)
+        .trim()
+        .trim_start_matches('.')
+        .to_ascii_lowercase();
+    if !ext.is_empty() {
+        cfg.supported_exts.insert(ext);
+    }
 }
 
 /// The one core, for the CXX-Qt objects that read it. The C++ controller owns it

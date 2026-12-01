@@ -37,6 +37,9 @@ class QDropEvent;
 class QTimer;
 class KeyboardNavigator;
 class FolderTreeModel;
+namespace rcore {
+struct TreeActivation;
+}
 class ScanNotifier;
 
 struct AppCore;
@@ -446,7 +449,7 @@ private:
     void setPendingPath(const QString &path);
     void commitShortcuts(QAction *action, const QList<QKeySequence> &keys);
     void goInHistory(bool forward);
-    void treeNavigate(const std::function<int(int32_t *)> &call);
+    void treeNavigate(const std::function<rcore::TreeActivation()> &call);
     void syncCurrentPhotoCache(bool emitScroll);
     void syncSections();
     void bumpSelectionAndMinimap();

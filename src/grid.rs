@@ -1,4 +1,4 @@
-//! What the photo grid shows, handed to C++ through a generated CXX bridge.
+//! What the photo grid shows, handed to C++ through the generated bridge in core_api.rs.
 //!
 //! The grid reads whole sections at once, typed, instead of asking for every
 //! field of every row through the C interface. A signature over the content lets
@@ -10,50 +10,11 @@ use std::hash::{Hash, Hasher};
 
 use crate::core::{AppCore, ModelRow};
 
-#[cxx_qt::bridge]
-pub mod ffi {
-    /// A subfolder offered as a chip in its parent's header
-    struct GridChild {
-        name: String,
-        path: String,
-    }
+use cxx_qt_lib::QString;
 
-    struct GridPhoto {
-        index: i32,
-        name: String,
-        path: String,
-        thumb: String,
-    }
+use crate::core_api::{GridChild, GridPhoto, GridSection};
 
-    /// A folder shown in the grid: its header and its photos
-    struct GridSection {
-        heading: String,
-        folder_path: String,
-        direct_count: i32,
-        is_root: bool,
-        section_index: i32,
-        collapsed: bool,
-        loading: bool,
-        flattened: bool,
-        children: Vec<GridChild>,
-        photos: Vec<GridPhoto>,
-    }
-
-    extern "Rust" {
-        type AppCore;
-
-        /// The sections shown, in order, with their photos
-        fn grid_sections(core: &AppCore) -> Vec<GridSection>;
-        /// Changes exactly when what grid_sections returns changes
-        fn grid_signature(core: &AppCore) -> u64;
-        /// The folder of a row of the core's row list (as signals report rows)
-        fn grid_row_folder(core: &AppCore, row: i32) -> String;
-    }
-}
-
-use ffi::{GridChild, GridPhoto, GridSection};
-
-fn grid_sections(core: &AppCore) -> Vec<GridSection> {
+pub(crate) fn grid_sections(core: &AppCore) -> Vec<GridSection> {
     let mut out: Vec<GridSection> = Vec::new();
     for row in &core.rows {
         match row {
@@ -62,8 +23,8 @@ fn grid_sections(core: &AppCore) -> Vec<GridSection> {
                     continue;
                 };
                 out.push(GridSection {
-                    heading: sec.heading.clone(),
-                    folder_path: sec.folder_path.clone(),
+                    heading: QString::from(&sec.heading),
+                    folder_path: QString::from(&sec.folder_path),
                     direct_count: sec.photo_indices.len() as i32,
                     is_root: sec.is_root,
                     section_index: *section_index as i32,
@@ -74,8 +35,8 @@ fn grid_sections(core: &AppCore) -> Vec<GridSection> {
                         .child_dirs
                         .iter()
                         .map(|c| GridChild {
-                            name: c.name.clone(),
-                            path: c.path.clone(),
+                            name: QString::from(&c.name),
+                            path: QString::from(&c.path),
                         })
                         .collect(),
                     photos: Vec::new(),
@@ -88,9 +49,9 @@ fn grid_sections(core: &AppCore) -> Vec<GridSection> {
                 section.photos.extend(photo_indices.iter().filter_map(|&i| {
                     core.photos.get(i).map(|p| GridPhoto {
                         index: p.global_index as i32,
-                        name: p.file_name.clone(),
-                        path: p.file_path.clone(),
-                        thumb: p.thumb_url.clone(),
+                        name: QString::from(&p.file_name),
+                        path: QString::from(&p.file_path),
+                        thumb: QString::from(&p.thumb_url),
                     })
                 }));
             }
@@ -99,7 +60,7 @@ fn grid_sections(core: &AppCore) -> Vec<GridSection> {
     out
 }
 
-fn grid_signature(core: &AppCore) -> u64 {
+pub(crate) fn grid_signature(core: &AppCore) -> u64 {
     let mut hasher = DefaultHasher::new();
     for row in &core.rows {
         match row {
@@ -135,16 +96,16 @@ fn grid_signature(core: &AppCore) -> u64 {
     hasher.finish()
 }
 
-fn grid_row_folder(core: &AppCore, row: i32) -> String {
+pub(crate) fn grid_row_folder(core: &AppCore, row: i32) -> QString {
     let section = match core.rows.get(row.max(0) as usize) {
         Some(ModelRow::Header { section_index }) | Some(ModelRow::Photos { section_index, .. }) => {
             *section_index
         }
-        None => return String::new(),
+        None => return QString::default(),
     };
     core.sections
         .get(section)
-        .map(|s| s.folder_path.clone())
+        .map(|s| QString::from(&s.folder_path))
         .unwrap_or_default()
 }
 
@@ -173,7 +134,7 @@ mod tests {
         core.rebuild_rows();
         assert_eq!(grid_signature(&core), before, "regrouping rows is not a change");
 
-        let first = sections.iter().find(|s| !s.photos.is_empty()).unwrap().folder_path.clone();
+        let first = String::from(&sections.iter().find(|s| !s.photos.is_empty()).unwrap().folder_path);
         core.collapsed_folders.insert(first);
         core.rebuild_rows();
         assert_ne!(grid_signature(&core), before, "collapsing is a change");
