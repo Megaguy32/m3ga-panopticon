@@ -5,9 +5,11 @@ use std::process::Command;
 fn main() {
     println!("cargo:rerun-if-changed=cpp/bridge.h");
     println!("cargo:rerun-if-changed=cpp/bridge.cpp");
-    println!("cargo:rerun-if-changed=qml/Main.qml");
-    println!("cargo:rerun-if-changed=qml/OverviewPage.qml");
-    println!("cargo:rerun-if-changed=qml/PhotoViewerPage.qml");
+    println!("cargo:rerun-if-changed=cpp/navigation.h");
+    println!("cargo:rerun-if-changed=cpp/navigation.cpp");
+    println!("cargo:rerun-if-changed=cpp/photogrid.h");
+    println!("cargo:rerun-if-changed=cpp/photogrid.cpp");
+    println!("cargo:rerun-if-changed=qml");
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR not set"));
     let moc_cpp = out_dir.join("moc_bridge.cpp");
@@ -40,7 +42,27 @@ fn main() {
         .split_whitespace()
         .map(|s| s.to_string())
         .collect();
-    cflags.push("-I/usr/include/KF6/KIconThemes".to_string());
+    // KDE Frameworks ship no pkg-config files for these modules.
+    for module in [
+        "KIconThemes",
+        "KXmlGui",
+        "KConfig",
+        "KConfigCore",
+        "KConfigGui",
+        "KConfigWidgets",
+        "KWidgetsAddons",
+        "KCoreAddons",
+        "KIO",
+        "KIOCore",
+        "KIOGui",
+        "KIOWidgets",
+        "KIOFileWidgets",
+        "KJobWidgets",
+        "KCompletion",
+        "KService",
+    ] {
+        cflags.push(format!("-I/usr/include/KF6/{module}"));
+    }
 
     // 2. Run Qt6 moc on cpp/bridge.h
     let moc_bin = if PathBuf::from("/usr/lib/qt6/moc").exists() {
@@ -62,6 +84,7 @@ fn main() {
     let status1 = Command::new(&cxx)
         .args(["-std=c++20", "-fPIC", "-O2", "-Wall", "-Wextra", "-c"])
         .args(&cflags)
+        .arg(format!("-DPHOTOS_OVERVIEW_VERSION=\"{}\"", env!("CARGO_PKG_VERSION")))
         .arg("-Icpp")
         .arg("cpp/bridge.cpp")
         .arg("-o")
@@ -81,12 +104,50 @@ fn main() {
         .expect("Failed to invoke C++ compiler on moc_bridge.cpp");
     assert!(status2.success(), "Compilation of moc_bridge.cpp failed");
 
+    let mut nav_objs = Vec::new();
+    let nav_moc = out_dir.join("moc_navigation.cpp");
+    let moc_nav_status = Command::new(moc_bin)
+        .arg("cpp/navigation.h")
+        .arg("-o")
+        .arg(&nav_moc)
+        .status()
+        .expect("Failed to run Qt6 moc");
+    assert!(moc_nav_status.success(), "Qt6 moc failed on cpp/navigation.h");
+    let grid_moc = out_dir.join("moc_photogrid.cpp");
+    let moc_grid_status = Command::new(moc_bin)
+        .arg("cpp/photogrid.h")
+        .arg("-o")
+        .arg(&grid_moc)
+        .status()
+        .expect("Failed to run Qt6 moc");
+    assert!(moc_grid_status.success(), "Qt6 moc failed on cpp/photogrid.h");
+    for (source, name) in [
+        (PathBuf::from("cpp/navigation.cpp"), "navigation.o"),
+        (nav_moc, "moc_navigation.o"),
+        (PathBuf::from("cpp/photogrid.cpp"), "photogrid.o"),
+        (grid_moc, "moc_photogrid.o"),
+    ] {
+        let object = out_dir.join(name);
+        let status = Command::new(&cxx)
+            .args(["-std=c++20", "-fPIC", "-O2", "-Wall", "-Wextra", "-c"])
+            .args(&cflags)
+            .arg("-Icpp")
+            .arg(&source)
+            .arg("-o")
+            .arg(&object)
+            .status()
+            .expect("Failed to invoke C++ compiler");
+        assert!(status.success(), "Compilation of {name} failed");
+        nav_objs.push(object);
+    }
+
     // 4. Pack static archive libqtbridge.a
     let ar_status = Command::new("ar")
         .arg("crus")
         .arg(&archive)
         .arg(&bridge_obj)
         .arg(&moc_obj)
+        .args(&nav_objs)
         .status()
         .expect("Failed to invoke ar");
     assert!(ar_status.success(), "ar failed creating libqtbridge.a");
@@ -106,6 +167,16 @@ fn main() {
         "Qt6Core",
         "KF6CoreAddons",
         "KF6IconThemes",
+        "KF6XmlGui",
+        "KF6ConfigCore",
+        "KF6ConfigGui",
+        "KF6KIOCore",
+        "KF6KIOGui",
+        "KF6KIOWidgets",
+        "KF6KIOFileWidgets",
+        "KF6JobWidgets",
+        "KF6Completion",
+        "KF6WidgetsAddons",
         "stdc++",
     ] {
         println!("cargo:rustc-link-lib=dylib={lib}");

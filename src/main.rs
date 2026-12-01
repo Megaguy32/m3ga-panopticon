@@ -1,5 +1,7 @@
 mod core;
 mod ffi;
+mod model;
+mod scan;
 
 use std::collections::HashSet;
 use std::env;
@@ -8,9 +10,25 @@ use std::process::ExitCode;
 
 use crate::core::AppCore;
 
-const MAIN_QML: &str = include_str!("../qml/Main.qml");
-const OVERVIEW_PAGE_QML: &str = include_str!("../qml/OverviewPage.qml");
-const PHOTO_VIEWER_PAGE_QML: &str = include_str!("../qml/PhotoViewerPage.qml");
+/// The embedded QML sources, unpacked by the C++ side at start-up.
+macro_rules! qml_files {
+    ($($name:literal),*) => {
+        &[$(($name, include_str!(concat!("../qml/", $name)))),*]
+    };
+}
+const QML_FILES: &[(&str, &str)] = qml_files!(
+    "Main.qml",
+    "OverviewPage.qml",
+    "PhotoViewerPage.qml",
+    "ShortcutsWindow.qml",
+    "Fling.qml",
+    "KineticArea.qml",
+    "ActionItem.qml",
+    "LocationField.qml",
+    "PaneResizer.qml",
+    "PaneHandle.qml",
+    "AppMenu.qml"
+);
 
 pub struct PendingInitConfig {
     pub target_path: Option<String>,
@@ -24,16 +42,30 @@ extern "C" {
         argc: c_int,
         argv: *mut *mut c_char,
         init_cfg: *mut c_void,
-        main_qml_ptr: *const u8,
-        main_qml_len: usize,
-        overview_qml_ptr: *const u8,
-        overview_qml_len: usize,
-        viewer_qml_ptr: *const u8,
-        viewer_qml_len: usize,
         self_test_mode: bool,
         screenshot_dir_ptr: *const u8,
         screenshot_dir_len: usize,
     ) -> c_int;
+}
+
+#[no_mangle]
+pub extern "C" fn rust_qml_file_count() -> usize {
+    QML_FILES.len()
+}
+
+/// # Safety
+/// The contexts must be what `cb` expects; `idx` must be below the file count.
+#[no_mangle]
+pub unsafe extern "C" fn rust_qml_file(
+    idx: usize,
+    cb: ffi::WriteStrFn,
+    name_ctx: *mut c_void,
+    source_ctx: *mut c_void,
+) {
+    if let Some((name, source)) = QML_FILES.get(idx) {
+        cb(name_ctx, name.as_ptr(), name.len());
+        cb(source_ctx, source.as_ptr(), source.len());
+    }
 }
 
 /// Called from C++ AFTER `KIconTheme::initTheme()` and `QApplication` have been constructed
@@ -72,7 +104,7 @@ pub unsafe extern "C" fn rust_core_destroy(core_ptr: *mut c_void) {
 
 fn print_help() {
     println!(
-        "photos-overview 0.2.1 (Rust + Qt6 QML + KDE Kirigami)\n\
+        "photos-overview {} (Rust + Qt6 QML + KDE Kirigami)\n\
          Recursive ls-R style Linux photo overview & pixel-exact image viewer.\n\n\
          USAGE:\n\
          \x20   photos-overview [OPTIONS] [PATH]\n\n\
@@ -83,7 +115,8 @@ fn print_help() {
          \x20   --no-recursive          Start with recursive child-folder scan disabled (toggle with R)\n\
          \x20   --self-test             Run automated end-to-end UI & pixel-exactness verification\n\
          \x20   --screenshots <DIR>     Capture overview & viewer screenshots to <DIR> and exit\n\
-         \x20   -h, --help              Print help information"
+         \x20   -h, --help              Print help information",
+        env!("CARGO_PKG_VERSION")
     );
 }
 
@@ -173,12 +206,6 @@ fn main() -> ExitCode {
             argc,
             c_ptrs.as_mut_ptr(),
             (&mut init_cfg as *mut PendingInitConfig) as *mut c_void,
-            MAIN_QML.as_ptr(),
-            MAIN_QML.len(),
-            OVERVIEW_PAGE_QML.as_ptr(),
-            OVERVIEW_PAGE_QML.len(),
-            PHOTO_VIEWER_PAGE_QML.as_ptr(),
-            PHOTO_VIEWER_PAGE_QML.len(),
             self_test,
             screenshot_dir.as_ptr(),
             screenshot_dir_len_or_zero(&screenshot_dir),

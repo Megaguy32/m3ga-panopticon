@@ -8,13 +8,27 @@
 #include <QAbstractListModel>
 #include <QHash>
 #include <QImage>
+#include <QKeySequence>
 #include <QMutex>
 #include <QObject>
+#include <QPointer>
 #include <QQuickImageProvider>
+#include <QSet>
 #include <QString>
 #include <QStringList>
+#include <QUrl>
 #include <QVariant>
 #include <QVariantList>
+#include <QVector>
+#include <QWindow>
+
+class KActionCollection;
+class KDirWatch;
+class KUrlCompletion;
+class QAction;
+class QDropEvent;
+class QTimer;
+class KeyboardNavigator;
 
 struct AppCore;
 
@@ -39,6 +53,8 @@ public:
         PhotosRole,
         SectionIndexRole,
         IsCollapsedRole,
+        IsLoadingRole,
+        IsFlattenedRole,
     };
 
     explicit OverviewRowModel(AppCore *core, QObject *parent = nullptr);
@@ -47,10 +63,21 @@ public:
     QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
     QHash<int, QByteArray> roleNames() const override;
 
-    void beginFullReset();
-    void endFullReset();
+    // One row as an object keyed by role name, for views that lay out themselves
+    Q_INVOKABLE QVariantMap rowData(int row) const;
+
+    // Re-reads the rows from the core, changing only what differs, so that the
+    // view keeps its position and delegates while folders are still loading.
+    void sync();
 
 private:
+    struct Row {
+        QString key;
+        QHash<int, QVariant> values;
+    };
+    QVector<Row> readRows() const;
+
+    QVector<Row> m_rows;
     AppCore *m_core;
 };
 
@@ -66,7 +93,8 @@ public:
         HasChildrenRole,
         IsExpandedRole,
         PhotoCountRole,
-        InMainPaneRole,
+        IsLocationRole,
+        TreeLoadingRole,
     };
 
     explicit FolderTreeModel(AppCore *core, QObject *parent = nullptr);
@@ -75,11 +103,25 @@ public:
     QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
     QHash<int, QByteArray> roleNames() const override;
 
-    void beginFullReset();
-    void endFullReset();
+    // Re-reads the rows from the core, emitting minimal insert/remove signals so
+    // that the view keeps its scroll position.
+    void sync();
 
 private:
+    struct Row {
+        QString name;
+        QString path;
+        QString relPath;
+        int depth = 0;
+        bool hasChildren = false;
+        bool isExpanded = false;
+        int photoCount = 0;
+        bool isLocation = false;
+        bool isLoading = false;
+    };
+
     AppCore *m_core;
+    QVector<Row> m_rows;
 };
 
 class BridgeController : public QObject {
@@ -103,6 +145,11 @@ class BridgeController : public QObject {
     Q_PROPERTY(int totalSections READ totalSections NOTIFY statsChanged)
 
     Q_PROPERTY(int cellSize READ cellSize NOTIFY gridConfigChanged)
+    // Thumbnail size before the view zoom; cellSize is the product of the two
+    Q_PROPERTY(int imageSize READ imageSize NOTIFY gridConfigChanged)
+    Q_PROPERTY(double overviewZoom READ overviewZoom NOTIFY viewZoomChanged)
+    Q_PROPERTY(double treeZoom READ treeZoom NOTIFY viewZoomChanged)
+    Q_PROPERTY(bool dragIncludesFolders READ dragIncludesFolders NOTIFY settingsChanged)
     Q_PROPERTY(int columns READ columns NOTIFY gridConfigChanged)
 
     Q_PROPERTY(int currentIndex READ currentIndex NOTIFY currentIndexChanged)
@@ -119,6 +166,17 @@ class BridgeController : public QObject {
     Q_PROPERTY(bool treeVisible READ treeVisible WRITE setTreeVisible NOTIFY treeStateChanged)
     Q_PROPERTY(bool treeFocused READ treeFocused WRITE setTreeFocused NOTIFY treeStateChanged)
     Q_PROPERTY(int treeCurrentIndex READ treeCurrentIndex NOTIFY treeStateChanged)
+
+    Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
+    Q_PROPERTY(bool showHidden READ showHidden NOTIFY statsChanged)
+    Q_PROPERTY(QStringList recentLocations READ recentLocations NOTIFY rootPathChanged)
+    // Characters taken by Alt shortcuts, which button accelerators must avoid
+    Q_PROPERTY(QStringList reservedAccelerators READ reservedAccelerators NOTIFY shortcutsChanged)
+    Q_PROPERTY(bool inAggregate READ inAggregate NOTIFY rootPathChanged)
+    Q_PROPERTY(QString pendingPath READ pendingPath NOTIFY pendingPathChanged)
+    Q_PROPERTY(bool treeTopIsFsRoot READ treeTopIsFsRoot NOTIFY treeStateChanged)
+
+    Q_PROPERTY(int shortcutRevision READ shortcutRevision NOTIFY shortcutsChanged)
 
     Q_PROPERTY(bool hasClipboardFiles READ hasClipboardFiles NOTIFY clipboardChanged)
 
@@ -143,6 +201,7 @@ public:
         AppCore *core,
         std::shared_ptr<LastFullImageCache> fullCache,
         std::function<void()> clearThumbsFn,
+        std::function<QImage(const QString &)> thumbnailFn,
         QObject *parent = nullptr
     );
 
@@ -183,6 +242,105 @@ public:
 
     bool hasClipboardFiles() const;
 
+    // Configurable keyboard shortcuts (KDE's standard shortcuts dialog)
+    // Shortcuts are scoped to the view that has the keyboard
+    enum ShortcutContext {
+        OverviewContext = 1,
+        ViewerContext = 2,
+        TreeContext = 4,
+        MainContext = OverviewContext | ViewerContext,
+        AnyContext = MainContext | TreeContext,
+    };
+    int shortcutRevision() const { return m_shortcutRevision; }
+    KActionCollection *actionCollection() const { return m_actions; }
+    void setDialogParentWindow(QWindow *win) { m_window = win; }
+    Q_INVOKABLE QString shortcutLabel(const QString &name) const;
+    Q_INVOKABLE void configureShortcuts();
+    // Shortcut editor: any number of custom shortcuts plus switchable defaults.
+    // Key sequences are identified by their portable text.
+    Q_INVOKABLE QVariantList shortcutActions() const;
+    Q_INVOKABLE QString portableKeys(const QKeySequence &keys) const;
+    Q_INVOKABLE QString shortcutConflict(const QString &name, const QKeySequence &keys) const;
+    Q_INVOKABLE void addShortcut(const QString &name, const QKeySequence &keys);
+    Q_INVOKABLE void removeShortcut(const QString &name, const QString &keys);
+    Q_INVOKABLE void setDefaultShortcutEnabled(const QString &name, const QString &keys, bool enabled);
+    Q_INVOKABLE void resetShortcut(const QString &name);
+    Q_INVOKABLE void resetAllShortcuts();
+
+    // The folder above the prime folder that Alt+Up is currently pointing at
+    QString pendingPath() const { return m_pendingPath; }
+    bool treeTopIsFsRoot() const;
+    Q_INVOKABLE void toggleTreeTop();
+    Q_INVOKABLE void treeClickRow(int row);
+    Q_INVOKABLE void noteScrollPosition(double y);
+    Q_INVOKABLE void escape();
+    bool loading() const { return m_loading; }
+    QStringList reservedAccelerators() const;
+    bool inAggregate() const;
+    Q_INVOKABLE void toggleFlattened(const QString &folderPath = QString());
+    Q_INVOKABLE void aggregateSelection(bool recursive);
+    Q_INVOKABLE void focusBreadcrumb();
+    // Keys while the breadcrumb pointer is active; false means "not mine"
+    bool handleBreadcrumbKey(int key);
+    void enterPending();
+    void moveCursorToParent();
+    void raiseTreeTop();
+    void lowerTreeTop();
+    QString treeCurrentFolder() const;
+    void setNavigator(KeyboardNavigator *navigator);
+
+    // Select All and click-drag rubber-band selection
+    Q_INVOKABLE void selectAll();
+    Q_INVOKABLE void beginBandSelection();
+    Q_INVOKABLE void updateBandSelection(const QVariantList &indices, const QStringList &folders, int mode);
+    Q_INVOKABLE void toggleDragIncludesFolders();
+    bool dragIncludesFolders() const { return m_dragIncludesFolders; }
+    // Hands the selection to the desktop as a native drag-and-drop
+    Q_INVOKABLE void startFileDrag();
+
+    // View zoom (text and folder size of one view) versus image size
+    int imageSize() const { return m_imageSize; }
+    double overviewZoom() const { return m_overviewZoom; }
+    double treeZoom() const { return m_treeZoom; }
+    Q_INVOKABLE void zoomView(bool tree, int steps);
+    // Any zoom factor, while a gesture or slider is in motion
+    Q_INVOKABLE void setViewZoom(bool tree, double zoom);
+    // The grid wraps to however many columns the view can currently fit
+    Q_INVOKABLE void setColumns(int columns);
+
+    // KDE file actions, on the selection or the focused tree folder
+    Q_INVOKABLE void moveToTrash();
+    Q_INVOKABLE void deletePermanently();
+    Q_INVOKABLE void renameItems();
+    Q_INVOKABLE void createFolder();
+    Q_INVOKABLE void showProperties();
+    Q_INVOKABLE void openWithDialog();
+    Q_INVOKABLE void showInFileManager();
+    Q_INVOKABLE void undoFileOperation();
+    Q_INVOKABLE void toggleShowHidden();
+    bool showHidden() const;
+    Q_INVOKABLE void deselectAll();
+    Q_INVOKABLE void invertSelection();
+    Q_INVOKABLE void requestContextMenu();
+    // Back to normal mode with the keyboard on the main view, cursor where it was
+    Q_INVOKABLE void focusMainView();
+    // Small persistent view preferences (pane sizes)
+    Q_INVOKABLE double viewSetting(const QString &name, double fallback) const;
+    Q_INVOKABLE void saveViewSetting(const QString &name, double value);
+    // Menu entries are built from the configurable actions
+    Q_INVOKABLE QString actionText(const QString &name) const;
+    Q_INVOKABLE QString actionIcon(const QString &name) const;
+    Q_INVOKABLE void triggerAction(const QString &name);
+    // A drag-and-drop onto a folder, offered Dolphin's Move / Copy / Link menu
+    void dropOnto(QDropEvent *event, const QString &folder);
+
+    // Location bar: KDE's own URL completion and recently visited folders
+    Q_INVOKABLE void requestCompletions(const QString &text);
+    Q_INVOKABLE QString expandPath(const QString &text) const;
+    QStringList recentLocations() const { return m_recent; }
+    Q_INVOKABLE void resetViewZoom(bool tree);
+    Q_INVOKABLE void endBandSelection(int mode, int lastIndex);
+
     QString currentFileName() const { return m_curName; }
     QString currentFilePath() const { return m_curPath; }
     QString currentRelFolder() const { return m_curRel; }
@@ -203,6 +361,7 @@ public:
     Q_INVOKABLE bool isPhotoSelected(int idx) const;
     Q_INVOKABLE bool isFolderSelected(const QString &folderPath) const;
     Q_INVOKABLE bool isFolderCollapsed(const QString &folderPath) const;
+    Q_INVOKABLE bool isFolderFlattened(const QString &folderPath) const;
 
     Q_INVOKABLE void selectPhoto(int index);
     Q_INVOKABLE void clickPhoto(int index, int mode);
@@ -214,7 +373,8 @@ public:
     Q_INVOKABLE void toggleFolderCollapsed(const QString &folderPath);
     Q_INVOKABLE void toggleCollapseSelectedOrCurrent();
 
-    Q_INVOKABLE void restoreClearedSelection();
+    Q_INVOKABLE void undoSelection();
+    Q_INVOKABLE void redoSelection();
     Q_INVOKABLE void dismissClearedBanner();
     Q_INVOKABLE void setShowClearSelectionBanner(bool show);
 
@@ -232,6 +392,7 @@ public:
     Q_INVOKABLE void treeSelectRow(int row);
     Q_INVOKABLE void treeToggleExpand(int row);
     Q_INVOKABLE void treeActivateRow(int row);
+    Q_INVOKABLE void treeMoveBy(int delta);
 
     // Clipboard & File Operations
     Q_INVOKABLE void copyImage();
@@ -274,9 +435,13 @@ public:
 
     Q_INVOKABLE void setViewportWidth(int width);
     Q_INVOKABLE void setCellSize(int size, int viewportWidth);
+    // Same, without scrolling to the cursor: the view keeps its own anchor.
+    Q_INVOKABLE void pinchCellSize(int size, int viewportWidth);
 
     // Zoom & Pixel Inspection
     Q_INVOKABLE void resetZoomToFit();
+    // Unsnapped zoom, for gestures and the animation that settles them
+    Q_INVOKABLE void setZoomRaw(double factor);
     Q_INVOKABLE void setExplicitZoom(double factor);
     Q_INVOKABLE void stepZoom(double currentEffectiveScale, double multiplier);
     Q_INVOKABLE void setPanNorm(double normX, double normY);
@@ -301,6 +466,18 @@ signals:
     void settingsChanged();
     void treeStateChanged();
     void clipboardChanged();
+    void shortcutsChanged();
+    void openShortcutsRequested();
+    void pendingPathChanged();
+    void loadingChanged();
+    void completionsReady(const QStringList &matches);
+    void contextMenuRequested();
+    void openMenuRequested();
+    void focusMainRequested();
+    void resizeModeRequested(bool active);
+    void viewZoomChanged();
+    void restoreScrollRequested(double y);
+    void treeRevealRequested(int row);
     void zoomChanged();
     void panChanged();
     void gridConfigChanged();
@@ -320,6 +497,23 @@ signals:
     void openSettingsRequested();
 
 private:
+    QStringList operationPaths() const;
+    void setupActions();
+    void notifyTree();
+    bool resizeCells(int viewportWidth);
+    void applyViewZoom(bool tree, double zoom);
+    // While folders are being listed, results are collected periodically
+    void watchLoading();
+    void collectListings();
+    void showDiskChanges();
+    void applyWatchedChanges();
+    void rememberLocation();
+    QList<QUrl> actionUrls(bool destructive) const;
+    void deleteWith(bool permanently);
+    void setPendingPath(const QString &path);
+    void commitShortcuts(QAction *action, const QList<QKeySequence> &keys);
+    void goInHistory(bool forward);
+    void treeNavigate(const std::function<int(int32_t *)> &call);
     void syncCurrentPhotoCache(bool emitScroll);
     void bumpSelectionAndMinimap();
     void putPathsOnClipboard(const QStringList &paths, bool isCut);
@@ -336,6 +530,26 @@ private:
     int m_minimapRevision = 0;
     bool m_treeVisible = false;
     bool m_treeFocused = false;
+    QString m_treeCurrentPath;
+
+    KActionCollection *m_actions = nullptr;
+    QString m_pendingPath;
+    QTimer *m_poll = nullptr;
+    bool m_loading = false;
+    KDirWatch *m_watcher = nullptr;
+    QTimer *m_changeDelay = nullptr;
+    QSet<QString> m_changed;
+    KUrlCompletion *m_completion = nullptr;
+    QStringList m_recent;
+    std::function<QImage(const QString &)> m_thumbnailFn;
+    int m_imageSize = 180;
+    double m_overviewZoom = 1.0;
+    double m_treeZoom = 1.0;
+    int m_viewportWidth = 0;
+    bool m_dragIncludesFolders = true;
+    QPointer<QWindow> m_window;
+    int m_shortcutRevision = 0;
+    QPointer<KeyboardNavigator> m_navigator;
 
     int m_cachedIndex = -1;
     QString m_curName;

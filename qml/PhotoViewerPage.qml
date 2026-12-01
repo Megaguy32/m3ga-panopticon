@@ -5,8 +5,16 @@ import org.kde.kirigami as Kirigami
 
 Item {
     id: viewerRoot
+
     objectName: "photoViewerPage"
+    readonly property bool navView: true
     clip: true
+
+    // "Label (shortcut)", following whatever is configured in the shortcuts dialog
+    function sc(label, name) {
+        const keys = appController.shortcutRevision >= 0 ? appController.shortcutLabel(name) : ""
+        return keys.length > 0 ? label + " (" + keys + ")" : label
+    }
 
     readonly property bool contextMenuOpen: viewerContextMenu.visible
 
@@ -54,7 +62,7 @@ Item {
     Connections {
         target: appController
         function onViewerZoomStepRequested(multiplier) {
-            viewerRoot.zoomAroundPoint(multiplier, viewerRoot.width * 0.5, viewerRoot.height * 0.5)
+            viewerRoot.zoomStep(multiplier > 1 ? 1 : -1, viewerRoot.width * 0.5, viewerRoot.height * 0.5)
         }
         function onViewerPanRequested(dxScreen, dyScreen) {
             viewerRoot.panByPixels(dxScreen, dyScreen)
@@ -103,6 +111,156 @@ Item {
         appController.setPanNorm(nx, ny)
     }
 
+    // ── Touchpad / Touchscreen Gestures ──────────────────────────────────────
+    // Zooms to an exact scale, keeping the point under (anchorX, anchorY) still.
+    function zoomTo(scale, anchorX, anchorY) {
+        const oldW = nativeWidth * effectiveScale
+        const oldH = nativeHeight * effectiveScale
+        const u = oldW > 0 ? Math.max(0, Math.min(1, (anchorX - imageScreenX) / oldW)) : 0.5
+        const v = oldH > 0 ? Math.max(0, Math.min(1, (anchorY - imageScreenY) / oldH)) : 0.5
+        appController.setZoomRaw(scale)
+        const w = nativeWidth * scale
+        const h = nativeHeight * scale
+        appController.setPanNorm(
+            clampNormForAxis((width * 0.5 - (anchorX - u * w)) / w, width, w),
+            clampNormForAxis((height * 0.5 - (anchorY - v * h)) / h, height, h))
+    }
+
+    readonly property var zoomSteps: [0.25, 0.33, 0.5, 0.67, 1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 128]
+
+    // Eases from the current scale to a target, keeping the anchor point still.
+    function easeTo(scale, anchor, toFit) {
+        settle.stop()
+        settle.anchor = anchor
+        settle.toFit = toFit
+        settle.from = effectiveScale
+        settle.to = scale
+        settle.start()
+    }
+
+    // The neighbouring step above or below; "fit" counts as a step of its own.
+    function zoomStep(direction, x, y) {
+        const from = settle.running ? settle.to : effectiveScale
+        const steps = zoomSteps.concat([fitScale]).sort((a, b) => a - b)
+        const next = direction > 0 ? steps.find(s => s > from * 1.01)
+                                   : steps.reverse().find(s => s < from * 0.99)
+        if (next !== undefined)
+            easeTo(next, Qt.point(x, y), next === fitScale)
+    }
+
+    // After continuous zooming: ease to the nearest step.
+    function settleNearest(startScale, anchor) {
+        const scale = effectiveScale
+        const fit = fitScale
+        // Fit is a step of its own, and the floor when zooming out from above it.
+        // (Small images may sit below it: pixel art enlarged less than the window.)
+        let nearest = fit
+        if (!(startScale >= fit * 0.99 && scale <= fit * 1.1)) {
+            for (const step of zoomSteps) {
+                // Nearest as a ratio, which is how zoom levels are perceived
+                if (Math.abs(Math.log(step / scale)) < Math.abs(Math.log(nearest / scale)))
+                    nearest = step
+            }
+        }
+        easeTo(nearest, anchor, nearest === fit)
+    }
+
+    // Pinching zooms continuously, like Gwenview; letting go eases to the nearest step.
+    PinchHandler {
+        target: null
+        property real startScale: 1.0
+        property point center: Qt.point(0, 0)
+
+        onActiveChanged: {
+            if (active) {
+                settle.stop()
+                momentum.stop()
+                startScale = viewerRoot.effectiveScale
+            } else {
+                viewerRoot.settleNearest(startScale, center)
+            }
+        }
+        onActiveScaleChanged: {
+            if (!active)
+                return
+            center = centroid.position
+            const floor = Math.min(0.25, viewerRoot.fitScale * 0.5)
+            const scale = Math.max(floor, Math.min(128, startScale * activeScale))
+            viewerRoot.zoomTo(scale, center.x, center.y)
+        }
+    }
+
+    property real settleScale: 1
+    onSettleScaleChanged: if (settle.running) zoomTo(settleScale, settle.anchor.x, settle.anchor.y)
+
+    NumberAnimation {
+        id: settle
+        property point anchor: Qt.point(0, 0)
+        property bool toFit: false
+        target: viewerRoot
+        property: "settleScale"
+        duration: Kirigami.Units.longDuration
+        easing.type: Easing.OutCubic
+        onFinished: {
+            if (toFit)
+                appController.resetZoomToFit()
+            else
+                appController.setExplicitZoom(to)
+        }
+    }
+
+    Timer {
+        id: wheelSettle
+        property real startScale: 1
+        property point anchor: Qt.point(0, 0)
+        interval: 160
+        onTriggered: viewerRoot.settleNearest(startScale, anchor)
+    }
+
+    function openContextMenu() {
+        viewerContextMenu.popup(viewerRoot, width / 2, height / 2)
+    }
+
+    Fling {
+        id: momentum
+        onMoved: function(dx, dy) { viewerRoot.panByPixels(dx, dy) }
+    }
+
+    // Two-finger scrolling pans a zoomed photo; on one that fits, a sideways swipe
+    // goes to the previous / next photo (once per swipe).
+    property real swipeDistance: 0
+    property bool swipeDone: false
+
+    Timer {
+        id: swipeReset
+        interval: 220
+        onTriggered: {
+            viewerRoot.swipeDistance = 0
+            viewerRoot.swipeDone = false
+        }
+    }
+
+    function touchpadScroll(event) {
+        if (scaledWidth > width + 1 || scaledHeight > height + 1) {
+            momentum.feed(event) // pans, with momentum once the fingers lift
+            return
+        }
+        momentum.stop()
+        const dx = event.pixelDelta.x
+        const dy = event.pixelDelta.y
+        swipeReset.restart()
+        if (swipeDone || Math.abs(dx) < Math.abs(dy))
+            return
+        swipeDistance += dx
+        if (Math.abs(swipeDistance) > Kirigami.Units.gridUnit * 5) {
+            swipeDone = true
+            if (swipeDistance > 0)
+                appController.moveLeft(0)
+            else
+                appController.moveRight(0)
+        }
+    }
+
     function updateHoveredPixel(mx, my) {
         if (!viewerRoot.visible || nativeWidth <= 0 || nativeHeight <= 0 || effectiveScale <= 0) {
             hoveredPixelInfo = ""
@@ -123,56 +281,65 @@ Item {
                            : "(" + px + ", " + py + ")"
     }
 
-    QQC2.Menu {
+    AppMenu {
         id: viewerContextMenu
         QQC2.MenuItem {
-            text: "Copy Image (Ctrl+C)"
-            icon.name: "image-x-generic"
-            onTriggered: appController.copyImage()
-        }
-        QQC2.MenuItem {
-            text: "Copy File"
+            text: viewerRoot.sc("Copy File", "copy_files")
             icon.name: "edit-copy"
             onTriggered: appController.copySelectedFiles()
         }
         QQC2.MenuItem {
-            text: "Copy File Location (Ctrl+Alt+C)"
+            text: viewerRoot.sc("Copy Image Pixels", "copy_image")
+            icon.name: "image-x-generic"
+            onTriggered: appController.copyImage()
+        }
+        QQC2.MenuItem {
+            text: viewerRoot.sc("Copy File Location", "copy_location")
             icon.name: "edit-copy-path"
             onTriggered: appController.copyFileLocation()
         }
         QQC2.MenuItem {
-            text: "Cut (Ctrl+X)"
+            text: viewerRoot.sc("Cut", "cut_files")
             icon.name: "edit-cut"
             onTriggered: appController.cutSelectedFiles()
         }
         QQC2.MenuItem {
-            text: "Paste (Ctrl+V)"
+            text: viewerRoot.sc("Paste", "paste_files")
             icon.name: "edit-paste"
             enabled: appController.hasClipboardFiles
             onTriggered: Qt.callLater(function() { appController.pasteFiles() })
         }
         QQC2.MenuSeparator {}
+        ActionItem { command: "open_with" }
+        ActionItem { command: "rename" }
+        ActionItem { command: "move_to_trash" }
+        ActionItem { command: "delete" }
+        QQC2.MenuSeparator {}
+        ActionItem { command: "new_folder" }
+        ActionItem { command: "show_in_file_manager" }
+        ActionItem { command: "properties" }
+        QQC2.MenuSeparator {}
         QQC2.MenuItem {
-            text: "Fit to Window (0)"
+            text: viewerRoot.sc("Fit to Window", "zoom_fit")
             icon.name: "zoom-fit-best"
             onTriggered: appController.resetZoomToFit()
         }
         QQC2.MenuItem {
-            text: "100% Native Pixels (1)"
+            text: viewerRoot.sc("100% Native Pixels", "zoom_100")
             icon.name: "zoom-original"
             onTriggered: appController.setExplicitZoom(1.0)
         }
         QQC2.MenuItem {
-            text: "200% Locked (2)"
+            text: viewerRoot.sc("200% Locked", "zoom_200")
             onTriggered: appController.setExplicitZoom(2.0)
         }
         QQC2.MenuItem {
-            text: "800% Pixel Level (8)"
+            text: viewerRoot.sc("800% Pixel Level", "zoom_800")
             onTriggered: appController.setExplicitZoom(8.0)
         }
         QQC2.MenuSeparator {}
         QQC2.MenuItem {
-            text: "Return to Overview (Esc)"
+            text: viewerRoot.sc("Return to Overview", "close_viewer")
             icon.name: "view-grid"
             onTriggered: Qt.callLater(function() { appController.closeViewer() })
         }
@@ -356,8 +523,23 @@ Item {
         }
 
         onWheel: function(wheel) {
-            let factor = wheel.angleDelta.y > 0 ? 1.25 : (1.0 / 1.25)
-            viewerRoot.zoomAroundPoint(factor, wheel.x, wheel.y)
+            const touchpad = wheel.pixelDelta.x !== 0 || wheel.pixelDelta.y !== 0
+                             || wheel.phase === Qt.ScrollEnd
+            if (touchpad && !(wheel.modifiers & Qt.ControlModifier)) {
+                viewerRoot.touchpadScroll(wheel)
+            } else if (touchpad && wheel.angleDelta.y !== 0) {
+                // Ctrl + two fingers: continuous, settling once the fingers pause
+                if (!wheelSettle.running)
+                    wheelSettle.startScale = viewerRoot.effectiveScale
+                settle.stop()
+                wheelSettle.anchor = Qt.point(wheel.x, wheel.y)
+                viewerRoot.zoomTo(Math.max(0.05, Math.min(128, viewerRoot.effectiveScale
+                                  * Math.pow(2, wheel.angleDelta.y / 240))), wheel.x, wheel.y)
+                wheelSettle.restart()
+            } else if (wheel.angleDelta.y !== 0) {
+                // Each wheel notch eases to the next step
+                viewerRoot.zoomStep(wheel.angleDelta.y > 0 ? 1 : -1, wheel.x, wheel.y)
+            }
             viewerRoot.updateHoveredPixel(wheel.x, wheel.y)
             wheel.accepted = true
         }
@@ -393,7 +575,7 @@ Item {
                 Layout.preferredHeight: Kirigami.Units.iconSizes.small
             }
 
-            Text {
+            QQC2.Label {
                 text: appController.zoomMode === "explicit"
                       ? viewerRoot.effectivePercent + "% Locked"
                       : "Fit (" + viewerRoot.effectivePercent + "%)"
@@ -403,7 +585,7 @@ Item {
                 font.bold: true
             }
 
-            Text {
+            QQC2.Label {
                 text: "• Nearest-Neighbor"
                 color: "#a7b3c4"
                 font.pixelSize: 11
@@ -419,7 +601,7 @@ Item {
                 border.color: "#ffffff"
             }
 
-            Text {
+            QQC2.Label {
                 visible: viewerRoot.hoveredPixelInfo.length > 0 && viewerRoot.effectiveScale >= 2.0
                 text: viewerRoot.hoveredPixelInfo
                 color: "#e5ecf5"

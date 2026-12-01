@@ -1,6 +1,6 @@
 [package]
 name = "photos-overview"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "Recursive ls-R style Linux photo overview & pixel-exact viewer built in Rust with Qt6 QML & KDE Kirigami"
 

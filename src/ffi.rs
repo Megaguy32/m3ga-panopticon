@@ -4,7 +4,7 @@ use std::ffi::c_void;
 use std::slice;
 use std::str;
 
-use crate::core::{format_bytes, AppCore, CursorTarget, ModelRow, NavMode, ViewMode, ZoomMode};
+use crate::core::{Activation, format_bytes, AppCore, CursorTarget, ModelRow, NavMode, ViewMode, ZoomMode};
 use crate::PendingInitConfig;
 
 pub type WriteStrFn = extern "C" fn(ctx: *mut c_void, ptr: *const u8, len: usize);
@@ -171,12 +171,17 @@ pub unsafe extern "C" fn rust_core_current_photo_info(
 ) {
     let core = unsafe { &*core };
     if let Some(p) = core.current_photo() {
-        send_str(cb, name_ctx, &p.file_name);
+        // The tile may show a longer, relative name; this is the file's own.
+        let name = std::path::Path::new(&p.file_path)
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().to_string());
+        send_str(cb, name_ctx, &name);
         send_str(cb, path_ctx, &p.file_path);
         send_str(cb, rel_ctx, &p.rel_folder);
         send_str(cb, folder_ctx, &p.folder_path);
         send_str(cb, full_url_ctx, &p.full_url);
-        let sz = format_bytes(p.file_size);
+        // Stat-ed only for the photo on screen: listings never need to.
+        let sz = format_bytes(std::fs::metadata(&p.file_path).map_or(0, |m| m.len()));
         send_str(cb, size_ctx, &sz);
     }
 }
@@ -255,8 +260,33 @@ pub unsafe extern "C" fn rust_core_set_show_clear_banner_setting(core: *mut AppC
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn rust_core_restore_cleared_selection(core: *mut AppCore) -> bool {
-    unsafe { &mut *core }.restore_cleared_selection()
+pub unsafe extern "C" fn rust_core_undo_selection(core: *mut AppCore) -> bool {
+    unsafe { &mut *core }.undo_selection()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_redo_selection(core: *mut AppCore) -> bool {
+    unsafe { &mut *core }.redo_selection()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_record_selection(core: *mut AppCore) {
+    unsafe { &mut *core }.record_selection()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_go_up_directory(core: *mut AppCore) -> bool {
+    unsafe { &mut *core }.go_up_directory()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_tree_raise_top(core: *mut AppCore) -> bool {
+    unsafe { &mut *core }.tree_raise_top()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_tree_lower_top(core: *mut AppCore) -> bool {
+    unsafe { &mut *core }.tree_lower_top()
 }
 
 #[no_mangle]
@@ -320,6 +350,8 @@ pub unsafe extern "C" fn rust_core_row_section_info(
     out_sec_index: *mut i32,
     out_child_dir_count: *mut usize,
     out_is_collapsed: *mut bool,
+    out_is_loading: *mut bool,
+    out_is_flattened: *mut bool,
 ) -> bool {
     let core = unsafe { &*core };
     if row < 0 || (row as usize) >= core.rows.len() {
@@ -341,6 +373,8 @@ pub unsafe extern "C" fn rust_core_row_section_info(
         *out_sec_index = sec_idx as i32;
         *out_child_dir_count = if is_hdr { sec.child_dirs.len() } else { 0 };
         *out_is_collapsed = core.collapsed_folders.contains(&sec.folder_path);
+        *out_is_loading = sec.is_loading;
+        *out_is_flattened = sec.is_flattened;
     }
     true
 }
@@ -450,7 +484,8 @@ pub unsafe extern "C" fn rust_core_tree_row_info(
     out_has_children: *mut bool,
     out_is_expanded: *mut bool,
     out_photo_count: *mut i32,
-    out_in_main_pane: *mut bool,
+    out_is_location: *mut bool,
+    out_is_loading: *mut bool,
 ) -> bool {
     let core = unsafe { &*core };
     let Some(tr) = core.tree_rows.get(row.max(0) as usize) else {
@@ -464,7 +499,8 @@ pub unsafe extern "C" fn rust_core_tree_row_info(
         *out_has_children = tr.has_children;
         *out_is_expanded = tr.is_expanded;
         *out_photo_count = tr.direct_photo_count;
-        *out_in_main_pane = tr.in_main_pane;
+        *out_is_location = tr.is_location;
+        *out_is_loading = tr.is_loading;
     }
     true
 }
@@ -505,16 +541,31 @@ pub unsafe extern "C" fn rust_core_tree_activate_row(
     row: i32,
     out_scrolled_row: *mut i32,
 ) -> i32 {
-    // Returns: 0 = nothing, 1 = scrolled to existing section, 2 = opened new root folder
-    let (ok, maybe_row) = unsafe { &mut *core }.tree_activate_row(row);
-    if !ok {
-        return 0;
-    }
-    if let Some(hrow) = maybe_row {
-        unsafe { *out_scrolled_row = hrow as i32 };
-        1
-    } else {
-        2
+    let result = unsafe { &mut *core }.tree_activate_row(row);
+    unsafe { activation_code(result, out_scrolled_row) }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_tree_click_row(
+    core: *mut AppCore,
+    row: i32,
+    out_scrolled_row: *mut i32,
+) -> i32 {
+    let result = unsafe { &mut *core }.tree_click_row(row);
+    unsafe { activation_code(result, out_scrolled_row) }
+}
+
+/// Returns: 0 = focus moved only, 1 = scrolled to a section, 2 = new prime folder,
+/// 3 = nothing to show in that folder.
+unsafe fn activation_code(result: Activation, out_scrolled_row: *mut i32) -> i32 {
+    match result {
+        Activation::Nothing => 0,
+        Activation::Scrolled(row) => {
+            unsafe { *out_scrolled_row = row as i32 };
+            1
+        }
+        Activation::Entered => 2,
+        Activation::Empty => 3,
     }
 }
 
@@ -614,6 +665,86 @@ pub unsafe extern "C" fn rust_core_toggle_folder_selection(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn rust_core_select_all(core: *mut AppCore) -> bool {
+    unsafe { &mut *core }.select_all()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_begin_band(core: *mut AppCore) {
+    unsafe { &mut *core }.begin_band()
+}
+
+/// # Safety
+/// `indices` and `folders` must point to `len` / `folders_len` readable bytes or
+/// values (either may be null when its length is 0). Folders are NUL-separated.
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_update_band(
+    core: *mut AppCore,
+    indices: *const i32,
+    len: usize,
+    folders: *const u8,
+    folders_len: usize,
+    mode: i32,
+) -> bool {
+    let raw: &[i32] = if len == 0 {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(indices, len) }
+    };
+    let covered: Vec<usize> = raw.iter().filter_map(|&i| usize::try_from(i).ok()).collect();
+    let bytes: &[u8] = if folders_len == 0 {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(folders, folders_len) }
+    };
+    let folder_list: Vec<String> = String::from_utf8_lossy(bytes)
+        .split('\0')
+        .filter(|f| !f.is_empty())
+        .map(str::to_string)
+        .collect();
+    unsafe { &mut *core }.update_band(&covered, &folder_list, mode)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_end_band(core: *mut AppCore, mode: i32, last: i32) {
+    unsafe { &mut *core }.end_band(mode, last)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_unselect(core: *mut AppCore) -> bool {
+    unsafe { &mut *core }.unselect()
+}
+
+/// Writes the folder to offer in the breadcrumbs, if the cursor could not move up.
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_cursor_up(core: *mut AppCore, cb: WriteStrFn, ctx: *mut c_void) {
+    if let Some(above) = unsafe { &mut *core }.cursor_up() {
+        send_str(cb, ctx, &above);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_set_view_scroll(core: *mut AppCore, y: f64) {
+    unsafe { &mut *core }.view_scroll = y;
+}
+
+/// Returns the scroll position to restore, or a negative number if there is none.
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_take_restore_scroll(core: *mut AppCore) -> f64 {
+    unsafe { &mut *core }.take_restore_scroll().unwrap_or(-1.0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_tree_top_is_fs_root(core: *const AppCore) -> bool {
+    unsafe { &*core }.tree_top_is_fs_root
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_set_tree_top_is_fs_root(core: *mut AppCore, pinned: bool) {
+    unsafe { &mut *core }.set_tree_top_is_fs_root(pinned)
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn rust_core_toggle_cursor_selection(core: *mut AppCore) -> bool {
     unsafe { &mut *core }.toggle_cursor_selection()
 }
@@ -703,11 +834,6 @@ pub unsafe extern "C" fn rust_core_move_end_mode(core: *mut AppCore, mode: i32) 
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn rust_core_go_up_directory(core: *mut AppCore) -> bool {
-    unsafe { &mut *core }.go_up_directory()
-}
-
-#[no_mangle]
 pub unsafe extern "C" fn rust_core_enter_subfolder(core: *mut AppCore) -> bool {
     unsafe { &mut *core }.enter_current_photo_subfolder()
 }
@@ -739,25 +865,125 @@ pub unsafe extern "C" fn rust_core_go_forward(core: *mut AppCore) -> bool {
 
 #[no_mangle]
 pub unsafe extern "C" fn rust_core_refresh(core: *mut AppCore) {
-    let core = unsafe { &mut *core };
-    let cur = core.current_photo().map(|p| p.file_path.clone());
-    core.rescan_current_root(cur.as_deref(), None);
+    unsafe { &mut *core }.rescan_current_root()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn rust_core_toggle_recursive(core: *mut AppCore) {
-    let core = unsafe { &mut *core };
-    let cur = core.current_photo().map(|p| p.file_path.clone());
-    core.recursive = !core.recursive;
-    core.rescan_current_root(cur.as_deref(), None);
+    unsafe { &mut *core }.toggle_recursive()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn rust_core_toggle_empty_folders(core: *mut AppCore) {
-    let core = unsafe { &mut *core };
-    let cur = core.current_photo().map(|p| p.file_path.clone());
-    core.show_empty_folders = !core.show_empty_folders;
-    core.rescan_current_root(cur.as_deref(), None);
+    unsafe { &mut *core }.toggle_show_empty_folders()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_poll(core: *mut AppCore) -> bool {
+    unsafe { &mut *core }.poll()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_is_loading(core: *const AppCore) -> bool {
+    unsafe { &*core }.is_loading()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_set_blocking(core: *mut AppCore, blocking: bool) {
+    unsafe { &mut *core }.blocking = blocking
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_take_unwatched(
+    core: *mut AppCore,
+    limit: usize,
+    cb: WriteStrFn,
+    ctx: *mut c_void,
+) {
+    for dir in unsafe { &mut *core }.take_unwatched(limit) {
+        send_str(cb, ctx, &dir);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_directory_changed(
+    core: *mut AppCore,
+    ptr: *const u8,
+    len: usize,
+) -> bool {
+    let dir = unsafe { slice_to_str(ptr, len) };
+    unsafe { &mut *core }.directory_changed(dir)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_file_changed(
+    core: *mut AppCore,
+    ptr: *const u8,
+    len: usize,
+) -> bool {
+    let path = unsafe { slice_to_str(ptr, len) };
+    unsafe { &mut *core }.file_changed(path)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_toggle_show_hidden(core: *mut AppCore) {
+    unsafe { &mut *core }.toggle_show_hidden()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_show_hidden(core: *const AppCore) -> bool {
+    unsafe { &*core }.show_hidden
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_set_columns(core: *mut AppCore, columns: i32) -> bool {
+    unsafe { &mut *core }.set_columns(columns.max(1) as usize)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_invert_selection(core: *mut AppCore) -> bool {
+    unsafe { &mut *core }.invert_selection()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_collect_deletable_paths(
+    core: *const AppCore,
+    cb: WriteStrFn,
+    ctx: *mut c_void,
+) {
+    for path in unsafe { &*core }.deletable_paths() {
+        send_str(cb, ctx, &path);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_is_folder_flattened(
+    core: *const AppCore,
+    ptr: *const u8,
+    len: usize,
+) -> bool {
+    let folder = unsafe { slice_to_str(ptr, len) };
+    unsafe { &*core }.flattened_folders.contains(folder)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_toggle_flattened(
+    core: *mut AppCore,
+    ptr: *const u8,
+    len: usize,
+) -> bool {
+    let folder = unsafe { slice_to_str(ptr, len) };
+    unsafe { &mut *core }.toggle_flattened(folder)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_aggregate_selection(core: *mut AppCore, recursive: bool) -> bool {
+    unsafe { &mut *core }.aggregate_selection(recursive)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_in_aggregate(core: *const AppCore) -> bool {
+    unsafe { &*core }.aggregate.is_some()
 }
 
 #[no_mangle]
@@ -775,6 +1001,11 @@ pub unsafe extern "C" fn rust_core_set_viewport_width(core: *mut AppCore, width:
 #[no_mangle]
 pub unsafe extern "C" fn rust_core_set_cell_size(core: *mut AppCore, size: i32, vw: i32) -> bool {
     unsafe { &mut *core }.set_cell_size(size, vw)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_set_zoom_raw(core: *mut AppCore, factor: f64) {
+    unsafe { &mut *core }.set_zoom_raw(factor)
 }
 
 #[no_mangle]
