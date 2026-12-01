@@ -1,5 +1,8 @@
 #include "photogrid.h"
+#include "memorypressure.h"
 #include "profile.h"
+
+#include <malloc.h>
 
 #include <algorithm>
 
@@ -64,7 +67,37 @@ PhotoGrid::PhotoGrid(QQuickItem *parent) : QQuickItem(parent) {
     m_wheelSettle.setSingleShot(true);
     m_wheelSettle.setInterval(160);
     connect(&m_wheelSettle, &QTimer::timeout, this, &PhotoGrid::finishZoom);
+    m_memoryWatch.setInterval(1500);
+    connect(&m_memoryWatch, &QTimer::timeout, this, &PhotoGrid::relieveMemory);
+    m_memoryWatch.start();
     m_rest = m_m = metricsFor(1, 1, 0);
+}
+
+void PhotoGrid::relieveMemory() {
+    if (!m_ctrl || m_retired.isEmpty() || !memory::low()) {
+        return;
+    }
+    PANO_PROFILE("grid: release thumbnails (memory short)");
+    const qreal centre = m_position + height() / 2;
+    QVector<std::pair<qreal, QString>> loaded;
+    for (auto it = m_retired.cbegin(); it != m_retired.cend(); ++it) {
+        if (!it->item->property("thumbUrl").toString().isEmpty()) {
+            loaded.append({qAbs(it->item->y() - centre), it.key()});
+        }
+    }
+    if (loaded.isEmpty()) {
+        return;
+    }
+    std::sort(loaded.begin(), loaded.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+    const int batch = std::min<int>(400, int(loaded.size()));
+    for (int i = 0; i < batch; ++i) {
+        Live &live = m_retired[loaded[i].second];
+        live.item->setProperty("thumbUrl", QString());
+        live.item->setProperty("wantedThumb", QString());
+        live.stamp = 0; // filled again, and its thumbnail requested again, on return
+    }
+    m_ctrl->trimThumbnailCache();
+    malloc_trim(0);
 }
 
 PhotoGrid::~PhotoGrid() = default;

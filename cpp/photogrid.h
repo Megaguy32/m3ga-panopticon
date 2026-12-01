@@ -247,6 +247,9 @@ private:
     void fillHeader(QQuickItem *item, const Section &section);
     void refreshStates();
     void feedThumbnails();
+    // Only while the machine is short of memory: unloads the thumbnails of hidden
+    // cards, farthest from the view first. They load again when the cards return.
+    void relieveMemory();
     void placeOverlays();
     QQuickItem *createItem(QQmlComponent *component);
 
@@ -334,6 +337,7 @@ private:
     // Items are made once, as their photo or folder streams into view, and stay:
     // out of view they are only hidden, with their thumbnail still loaded
     QHash<QString, Live> m_retired;
+    QTimer m_memoryWatch;
     QQuickItem *m_cursorItem = nullptr;
     QQuickItem *m_dropItem = nullptr;
     QQuickItem *m_bandItem = nullptr;

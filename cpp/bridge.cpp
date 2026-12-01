@@ -1,4 +1,5 @@
 #include "bridge.h"
+#include "memorypressure.h"
 #include "priority.h"
 #include "profile.h"
 #include "navigation.h"
@@ -111,20 +112,14 @@ struct CoreGuard {
 
 // ── Thread-Safe Nearest-Neighbor LRU Thumbnail Provider ──────────────────────
 
-// Thumbnails stay decoded for the whole session: the cache is bounded only by
-// memory, a quarter of what the machine has (at least 1 GiB), and trims what was
-// used longest ago only past that. Scrolling away never evicts anything.
-static qsizetype thumbnailBudget() {
-    const qint64 total = qint64(sysconf(_SC_PHYS_PAGES)) * sysconf(_SC_PAGE_SIZE);
-    return qsizetype(std::max<qint64>(qint64(1) << 30, total / 4));
-}
-
+// Thumbnails stay decoded for the whole session. Nothing is evicted for leaving the
+// view, or for a size limit: only when the machine is short of memory (see
+// memorypressure.h) is the least recently used half let go.
 struct ThumbLruCache {
     using Key = QPair<QString, int>;
     using ListIt = std::list<std::pair<Key, QImage>>::iterator;
 
     QMutex mutex;
-    qsizetype maxBytes = thumbnailBudget();
     qsizetype bytes = 0;
     std::list<std::pair<Key, QImage>> items;
     QHash<Key, ListIt> lookup;
@@ -152,12 +147,25 @@ struct ThumbLruCache {
         items.emplace_front(key, img);
         lookup.insert(key, items.begin());
         bytes += img.sizeInBytes();
-        while (bytes > maxBytes && items.size() > 1) {
+        if (memory::low()) {
+            trimLocked();
+        }
+    }
+
+    // Lets go of the least recently used half
+    void trimLocked() {
+        const qsizetype keep = bytes / 2;
+        while (bytes > keep && items.size() > 1) {
             auto last = std::prev(items.end());
             bytes -= last->second.sizeInBytes();
             lookup.remove(last->first);
             items.pop_back();
         }
+    }
+
+    void trim() {
+        QMutexLocker lock(&mutex);
+        trimLocked();
     }
 
     // Whatever size of this file is cached, for use as a drag image.
@@ -687,6 +695,7 @@ BridgeController::BridgeController(
     AppCore *core,
     std::shared_ptr<LastFullImageCache> fullCache,
     std::function<void()> clearThumbsFn,
+    std::function<void()> trimThumbsFn,
     std::function<QImage(const QString &)> thumbnailFn,
     QObject *parent
 )
@@ -694,7 +703,8 @@ BridgeController::BridgeController(
       m_core(core),
       m_treeModel(new FolderTreeModel()),
       m_fullCache(std::move(fullCache)),
-      m_clearThumbsFn(std::move(clearThumbsFn)) {
+      m_clearThumbsFn(std::move(clearThumbsFn)),
+      m_trimThumbsFn(std::move(trimThumbsFn)) {
     s_instance = this;
     m_treeModel->setParent(this);
     if (prof::enabled()) {
@@ -3157,7 +3167,7 @@ extern "C" int cpp_run_kirigami_app(
     auto fullCache = std::make_shared<LastFullImageCache>();
 
     BridgeController controller(
-        core, fullCache, [thumbCache]() { thumbCache->clear(); },
+        core, fullCache, [thumbCache]() { thumbCache->clear(); }, [thumbCache]() { thumbCache->trim(); },
         [thumbCache](const QString &path) { return thumbCache->any(path); }
     );
 
