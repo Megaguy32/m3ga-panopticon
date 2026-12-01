@@ -1,6 +1,7 @@
 #include "profile.h"
 
 #include <QCoreApplication>
+#include <QDebug>
 #include <QHash>
 #include <QMutex>
 #include <QThread>
@@ -80,6 +81,10 @@ Scope::~Scope() {
         m_outer->m_inner += spent;
     }
     const qint64 own = spent - m_inner;
+    if (own > 30'000'000) {
+        // On the same clock as Qt's own log lines (QT_MESSAGE_PATTERN %{time process})
+        qInfo("PROFILE spike: %s took %.1f ms", m_duty, own / 1e6);
+    }
     thread_local const std::string name = threadName();
     QMutexLocker lock(&s.mutex);
     Stat &stat = s.threads[name][m_duty];

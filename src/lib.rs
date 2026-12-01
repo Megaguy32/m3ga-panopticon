@@ -8,6 +8,7 @@ mod core_api;
 mod grid;
 mod intake;
 mod model;
+mod priority;
 mod scan;
 mod scan_notifier;
 mod tree_model;

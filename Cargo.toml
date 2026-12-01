@@ -19,6 +19,7 @@ cxx = "1.0.176"
 cxx-qt = { git = "https://github.com/KDAB/cxx-qt", rev = "042a085c4bccfbe1a3fcad72bee4db9522e08218" }
 cxx-qt-lib = { git = "https://github.com/KDAB/cxx-qt", rev = "042a085c4bccfbe1a3fcad72bee4db9522e08218", features = ["qt_gui", "qt_qml"] }
 im = "15"
+libc = "0.2"
 
 [build-dependencies]
 cxx-qt-build = { git = "https://github.com/KDAB/cxx-qt", rev = "042a085c4bccfbe1a3fcad72bee4db9522e08218" }

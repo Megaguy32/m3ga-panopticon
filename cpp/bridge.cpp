@@ -1,4 +1,5 @@
 #include "bridge.h"
+#include "priority.h"
 #include "profile.h"
 #include "navigation.h"
 #include "photogrid.h"
@@ -199,6 +200,7 @@ public:
     }
 
     void run() override {
+        priority::giveWay(priority::Decoding);
         PANO_PROFILE("thumbnail: read + decode");
         if (!m_cancelled.load() && !m_cache->tryGet({m_path, m_maxDim}, &m_image)) {
             m_image = decode_thumbnail(m_path, m_maxDim);
@@ -1622,6 +1624,7 @@ void BridgeController::syncCurrentPhotoCache(bool emitScroll) {
 void BridgeController::readPhotoDetails(const QString &path, const QString &url) {
     QPointer<BridgeController> self(this);
     QThreadPool::globalInstance()->start([self, path, url] {
+        priority::giveWay(priority::Decoding);
         PANO_PROFILE("photo details: read");
         QImageReader reader(path);
         reader.setAutoTransform(true);

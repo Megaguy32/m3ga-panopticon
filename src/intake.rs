@@ -305,6 +305,7 @@ struct Collector {
 
 impl Collector {
     fn run(mut self, rx: Receiver<Msg>) {
+        crate::priority::give_way(crate::priority::TAKING_IN);
         // While results pour in, a snapshot is published once a frame: each one
         // makes the next changes copy the parts of the map they touch
         let mut published = Instant::now();

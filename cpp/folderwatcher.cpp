@@ -1,4 +1,5 @@
 #include "folderwatcher.h"
+#include "priority.h"
 #include "profile.h"
 
 #include <KDirWatch>
@@ -9,6 +10,7 @@ FolderWatcher::FolderWatcher(QObject *parent) : QObject(parent) {
     m_context->moveToThread(&m_thread);
     m_thread.start(QThread::LowPriority);
     QMetaObject::invokeMethod(m_context, [this] {
+        priority::giveWay(priority::Watching);
         m_watch = new KDirWatch(m_context);
         // Emitted on the watcher's thread; queued to receivers on others
         connect(m_watch, &KDirWatch::dirty, this, &FolderWatcher::changed, Qt::DirectConnection);

@@ -155,6 +155,7 @@ impl AppCore {
             let builder = self.builder();
             let (tx, rx) = std::sync::mpsc::channel();
             let spawned = std::thread::Builder::new().name("pano-build".into()).spawn(move || {
+                crate::priority::give_way(crate::priority::BUILDING);
                 let started = Instant::now();
                 let built = builder.build();
                 if tx.send((built, started.elapsed())).is_ok() {

@@ -360,6 +360,7 @@ dependencies = [
  "cxx-qt-build",
  "cxx-qt-lib",
  "im",
+ "libc",
 ]
 
 [[package]]
