@@ -326,27 +326,55 @@ void PhotoGrid::reload() {
     if (!m_pendingAnchor.valid) {
         m_pendingAnchor = currentAnchor();
     }
+    // Only folders whose content changed are read and converted; the others
+    // are kept (their text is shared, not copied) with their numbering updated
+    QHash<quint64, int> held;
+    held.reserve(m_sections.size());
+    std::vector<uint64_t> known;
+    known.reserve(size_t(m_sections.size()));
+    for (int i = 0; i < m_sections.size(); ++i) {
+        held.insert(m_sections[i].stamp, i);
+        known.push_back(m_sections[i].stamp);
+    }
+    const rcore::GridUpdate update =
+        rcore::grid_update(*m_ctrl->core(), rust::Slice<const uint64_t>(known.data(), known.size()));
+    QHash<quint64, const rcore::GridSection *> changed;
+    for (const rcore::GridSection &g : update.changed) {
+        changed.insert(g.stamp, &g);
+    }
     QVector<Section> next;
-    const rust::Vec<rcore::GridSection> sections = rcore::grid_sections(*m_ctrl->core());
-    next.reserve(qsizetype(sections.size()));
-    for (const rcore::GridSection &g : sections) {
+    next.reserve(qsizetype(update.stamps.size()));
+    for (size_t k = 0; k < update.stamps.size(); ++k) {
+        const quint64 stamp = update.stamps[k];
         Section s;
-        s.heading = g.heading;
-        s.folderPath = g.folder_path;
-        s.directCount = g.direct_count;
-        s.isRoot = g.is_root;
-        s.sectionIndex = g.section_index;
-        s.collapsed = g.collapsed;
-        s.loading = g.loading;
-        s.flattened = g.flattened;
-        for (const rcore::GridChild &child : g.children) {
-            s.childDirs.append(QVariantMap{{QStringLiteral("name"), child.name},
-                                           {QStringLiteral("path"), child.path}});
+        if (const rcore::GridSection *g = changed.value(stamp)) {
+            s.stamp = stamp;
+            s.heading = g->heading;
+            s.folderPath = g->folder_path;
+            s.directCount = g->direct_count;
+            s.isRoot = g->is_root;
+            s.collapsed = g->collapsed;
+            s.loading = g->loading;
+            s.flattened = g->flattened;
+            for (const rcore::GridChild &child : g->children) {
+                s.childDirs.append(QVariantMap{{QStringLiteral("name"), child.name},
+                                               {QStringLiteral("path"), child.path}});
+            }
+            s.photos.reserve(qsizetype(g->photos.size()));
+            for (const rcore::GridPhoto &p : g->photos) {
+                s.photos.append({p.index, p.name, p.path, p.thumb});
+            }
+        } else {
+            s = m_sections[held.value(stamp)];
+            // Earlier folders may have come or gone: renumber its photos
+            const int first = update.first_indices[k];
+            if (!s.photos.isEmpty() && s.photos.first().index != first) {
+                for (int i = 0; i < s.photos.size(); ++i) {
+                    s.photos[i].index = first + i;
+                }
+            }
         }
-        s.photos.reserve(qsizetype(g.photos.size()));
-        for (const rcore::GridPhoto &p : g.photos) {
-            s.photos.append({p.index, p.name, p.path, p.thumb});
-        }
+        s.sectionIndex = update.section_indices[k];
         next.append(std::move(s));
     }
     m_sections = std::move(next);
@@ -359,7 +387,6 @@ void PhotoGrid::reload() {
             m_photoAt.insert(photos[i].index, {s, i});
         }
     }
-    ++m_revision;
     m_needLayout = true;
     polish();
 }
@@ -637,12 +664,27 @@ void PhotoGrid::place() {
         }
     }
 
-    assign(m_headers, m_spareHeaders, m_headerDelegate, wantedHeaders, true, [&](QQuickItem *item, int k) {
-        fillHeader(item, m_sections[headerSections[k]]);
-    });
-    assign(m_cards, m_spareCards, m_cardDelegate, wantedCards, false, [&](QQuickItem *item, int k) {
-        fillCard(item, m_sections[cardPhotos[k].first].photos[cardPhotos[k].second]);
-    });
+    // An item is filled again only when what it shows changed: re-setting a
+    // header's folder chips, for one, rebuilds them
+    m_createBudget.start();
+    m_createDeferred = false;
+    assign(m_headers, m_spareHeaders, m_headerDelegate, wantedHeaders, true,
+        [&](int k) {
+            const Section &s = m_sections[headerSections[k]];
+            return quint64(qHashMulti(1, s.stamp, s.sectionIndex)) | 1;
+        },
+        [&](QQuickItem *item, int k) { fillHeader(item, m_sections[headerSections[k]]); });
+    assign(m_cards, m_spareCards, m_cardDelegate, wantedCards, false,
+        [&](int k) {
+            const Photo &p = m_sections[cardPhotos[k].first].photos[cardPhotos[k].second];
+            return quint64(qHashMulti(2, p.index, p.path, p.name, p.thumb)) | 1;
+        },
+        [&](QQuickItem *item, int k) {
+            fillCard(item, m_sections[cardPhotos[k].first].photos[cardPhotos[k].second]);
+        });
+    if (m_createDeferred) {
+        QTimer::singleShot(0, this, [this] { polish(); });
+    }
 
     // Sizes: laid out at rest, scaled by the GPU while a zoom moves
     const qreal cardScale = m_m.cell / m_rest.cell;
@@ -669,6 +711,7 @@ void PhotoGrid::place() {
 
 void PhotoGrid::assign(QHash<QString, Live> &live, QVector<QQuickItem *> &spare, QQmlComponent *component,
                        const QVector<std::pair<QString, QPointF>> &wanted, bool header,
+                       const std::function<quint64(int)> &stampOf,
                        const std::function<void(QQuickItem *, int)> &fill) {
     Q_UNUSED(header)
     QSet<QString> keys;
@@ -688,15 +731,23 @@ void PhotoGrid::assign(QHash<QString, Live> &live, QVector<QQuickItem *> &spare,
     for (int k = 0; k < wanted.size(); ++k) {
         auto found = live.find(wanted[k].first);
         if (found == live.end()) {
-            QQuickItem *item = spare.isEmpty() ? createItem(component) : spare.takeLast();
+            QQuickItem *item = nullptr;
+            if (!spare.isEmpty()) {
+                item = spare.takeLast();
+            } else if (m_createBudget.elapsed() < 6) {
+                item = createItem(component);
+            } else {
+                m_createDeferred = true;
+            }
             if (!item) {
                 continue;
             }
-            found = live.insert(wanted[k].first, {item, -1});
+            found = live.insert(wanted[k].first, {item, 0});
         }
-        if (found->revision != m_revision) {
+        const quint64 stamp = stampOf(k);
+        if (found->stamp != stamp) {
             fill(found->item, k);
-            found->revision = m_revision;
+            found->stamp = stamp;
         }
         found->item->setPosition(wanted[k].second);
         found->item->setVisible(true);

@@ -33,7 +33,6 @@ pub mod ffi {
         rel_folder: QString,
         folder: QString,
         full_url: QString,
-        size_text: QString,
     }
 
     /// Where the cursor's photo is in the core's row list
@@ -64,8 +63,20 @@ pub mod ffi {
         thumb: QString,
     }
 
+    /// What the grid shows, as an update to what it already holds: a stamp per
+    /// shown folder (its content, not its position), where its photos start in
+    /// the global numbering, the core's section number, and the full data of
+    /// the folders whose stamp the grid does not have
+    struct GridUpdate {
+        stamps: Vec<u64>,
+        first_indices: Vec<i32>,
+        section_indices: Vec<i32>,
+        changed: Vec<GridSection>,
+    }
+
     /// A folder shown in the grid: its header and its photos
     struct GridSection {
+        stamp: u64,
         heading: QString,
         folder_path: QString,
         direct_count: i32,
@@ -114,6 +125,8 @@ pub mod ffi {
         fn total_sections(core: &AppCore) -> i32;
         fn poll(core: &mut AppCore) -> bool;
         fn is_loading(core: &AppCore) -> bool;
+        /// Milliseconds until listings that arrived should be shown: 0 now, -1 none
+        fn refresh_due_ms(core: &AppCore) -> i64;
         fn set_blocking(core: &mut AppCore, blocking: bool);
         fn take_unwatched(core: &mut AppCore, limit: usize) -> QStringList;
         fn directory_changed(core: &mut AppCore, dir: &QString) -> bool;
@@ -129,6 +142,8 @@ pub mod ffi {
         /// The scroll position to restore, or a negative number if there is none
         fn take_restore_scroll(core: &mut AppCore) -> f64;
         fn grid_sections(core: &AppCore) -> Vec<GridSection>;
+        /// Only the folders the grid does not already hold (by stamp)
+        fn grid_update(core: &AppCore, known: &[u64]) -> GridUpdate;
         fn grid_signature(core: &AppCore) -> u64;
         fn grid_row_folder(core: &AppCore, row: i32) -> QString;
 
@@ -217,7 +232,8 @@ pub mod ffi {
 use ffi::{Crumb, GridRows, PhotoInfo, TreeActivation};
 pub(crate) use ffi::{GridChild, GridPhoto, GridSection};
 
-pub(crate) use crate::grid::{grid_row_folder, grid_sections, grid_signature};
+pub(crate) use crate::grid::{grid_row_folder, grid_sections, grid_signature, grid_update};
+pub(crate) use ffi::GridUpdate;
 
 fn qs(s: &str) -> QString {
     QString::from(s)
@@ -370,6 +386,10 @@ fn is_loading(core: &AppCore) -> bool {
     core.is_loading()
 }
 
+fn refresh_due_ms(core: &AppCore) -> i64 {
+    core.refresh_due_ms()
+}
+
 fn set_blocking(core: &mut AppCore, blocking: bool) {
     core.blocking = blocking
 }
@@ -442,15 +462,12 @@ fn current_photo_info(core: &AppCore) -> PhotoInfo {
             rel_folder: QString::default(),
             folder: QString::default(),
             full_url: QString::default(),
-            size_text: QString::default(),
         };
     };
     // The tile may show a longer, relative name; this is the file's own
-    let name = std::path::Path::new(&p.file_path)
+    let name = std::path::Path::new(&*p.file_path)
         .file_name()
         .map_or_else(String::new, |n| n.to_string_lossy().to_string());
-    // Stat-ed only for the photo on screen: listings never need to
-    let size = crate::core::format_bytes(std::fs::metadata(&p.file_path).map_or(0, |m| m.len()));
     PhotoInfo {
         valid: true,
         name: qs(&name),
@@ -458,7 +475,6 @@ fn current_photo_info(core: &AppCore) -> PhotoInfo {
         rel_folder: qs(&p.rel_folder),
         folder: qs(&p.folder_path),
         full_url: qs(&p.full_url),
-        size_text: qs(&size),
     }
 }
 

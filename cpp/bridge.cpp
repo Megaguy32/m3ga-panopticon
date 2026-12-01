@@ -68,6 +68,8 @@
 #include <KUrlCompletion>
 #include <KActionCollection>
 #include <KIconTheme>
+#include <KFormat>
+#include <QPointer>
 
 // ── Start-up Functions of the Rust Core ──────────────────────────────────────
 // Everything else is called through the generated bridge (src/core_api.rs).
@@ -716,6 +718,17 @@ BridgeController::BridgeController(
             m_changeDelay->start();
         }
     };
+    m_watchFeeder.setInterval(0);
+    connect(&m_watchFeeder, &QTimer::timeout, this, [this] {
+        QElapsedTimer budget;
+        budget.start();
+        while (!m_watchQueue.isEmpty() && budget.elapsed() < 4) {
+            m_watcher->addDir(m_watchQueue.takeFirst(), KDirWatch::WatchFiles);
+        }
+        if (m_watchQueue.isEmpty()) {
+            m_watchFeeder.stop();
+        }
+    });
     connect(m_watcher, &KDirWatch::dirty, this, note);
     connect(m_watcher, &KDirWatch::created, this, note);
     connect(m_watcher, &KDirWatch::deleted, this, note);
@@ -742,10 +755,13 @@ BridgeController::BridgeController(
 
 void BridgeController::watchLoading() {
     // Everything listed gets watched, so that it can be trusted from then on.
+    // Adding a folder to KDirWatch stats it and reads the mount table, so
+    // hundreds at once would stall the view: they are queued and added a few
+    // milliseconds' worth at a time, whenever the event loop is free.
     if (m_watcher) {
-        const QStringList fresh = rcore::take_unwatched(*m_core, 4096);
-        for (const QString &dir : std::as_const(fresh)) {
-            m_watcher->addDir(dir, KDirWatch::WatchFiles);
+        m_watchQueue.append(rcore::take_unwatched(*m_core, 4096));
+        if (!m_watchQueue.isEmpty() && !m_watchFeeder.isActive()) {
+            m_watchFeeder.start();
         }
     }
     const bool loading = rcore::is_loading(*m_core);
@@ -775,8 +791,8 @@ void BridgeController::showDiskChanges() {
     }
 }
 
-// The first results are shown at once; while a big scan keeps delivering, the
-// view is rebuilt at most every 50 ms so that rendering never starves
+// Listings are taken in as they arrive (cheap); the core decides when the view
+// is rebuilt with them (see refresh_due_ms)
 void BridgeController::resultsReady() {
     if (m_collectLater.isActive()) {
         return;
@@ -795,6 +811,12 @@ void BridgeController::collectListings() {
         showDiskChanges();
     }
     watchLoading();
+    // Listings that arrived but are not shown yet: come back when the core is due
+    // to show them, even if no further results arrive meanwhile
+    const qint64 due = rcore::refresh_due_ms(*m_core);
+    if (due >= 0 && (!m_collectLater.isActive() || m_collectLater.remainingTime() > due)) {
+        m_collectLater.start(int(std::max<qint64>(due, 1)));
+    }
 }
 
 void BridgeController::applyWatchedChanges() {
@@ -819,7 +841,6 @@ void BridgeController::applyWatchedChanges() {
         }
     }
     for (const QString &dir : std::as_const(directories)) {
-        const QByteArray utf8 = dir.toUtf8();
         changedAny |= rcore::directory_changed(*m_core, dir);
         if (!QFileInfo::exists(dir)) {
             m_watcher->removeDir(dir);
@@ -1560,14 +1581,12 @@ void BridgeController::syncCurrentPhotoCache(bool emitScroll) {
         watchLoading();
     }
     m_cachedIndex = rcore::current_index(*m_core);
+    const QString previousUrl = m_curFullUrl;
     m_curName.clear();
     m_curPath.clear();
     m_curRel.clear();
     m_curFolder.clear();
     m_curFullUrl.clear();
-    m_curSizeText.clear();
-    m_curImgWidth = 0;
-    m_curImgHeight = 0;
 
     if (m_cachedIndex >= 0) {
         const rcore::PhotoInfo info = rcore::current_photo_info(*m_core);
@@ -1576,17 +1595,15 @@ void BridgeController::syncCurrentPhotoCache(bool emitScroll) {
         m_curRel = info.rel_folder;
         m_curFolder = info.folder;
         m_curFullUrl = info.full_url;
-        m_curSizeText = info.size_text;
-
-        QImageReader reader(m_curPath);
-        reader.setAutoTransform(true);
-        const QSize sz = reader.size();
-        if (sz.isValid()) {
-            const auto tr = reader.transformation();
-            const bool rot90 = (tr & QImageIOHandler::TransformationRotate90)
-                || (tr & QImageIOHandler::TransformationRotate270);
-            m_curImgWidth = rot90 ? sz.height() : sz.width();
-            m_curImgHeight = rot90 ? sz.width() : sz.height();
+    }
+    // The file's pixel and byte size are read from disk, so never here: on a
+    // worker thread, and only when the photo (or its revision) is another one
+    if (m_curFullUrl != previousUrl) {
+        m_curSizeText.clear();
+        m_curImgWidth = 0;
+        m_curImgHeight = 0;
+        if (!m_curPath.isEmpty()) {
+            readPhotoDetails(m_curPath, m_curFullUrl);
         }
     }
 
@@ -1599,6 +1616,29 @@ void BridgeController::syncCurrentPhotoCache(bool emitScroll) {
             emit ensureVisibleRequested(rows.list_row, rows.header_row);
         }
     }
+}
+
+void BridgeController::readPhotoDetails(const QString &path, const QString &url) {
+    QPointer<BridgeController> self(this);
+    QThreadPool::globalInstance()->start([self, path, url] {
+        QImageReader reader(path);
+        reader.setAutoTransform(true);
+        QSize size = reader.size();
+        if (size.isValid() && (reader.transformation() & QImageIOHandler::TransformationRotate90)) {
+            size.transpose(); // shown rotated a quarter turn
+        }
+        const QString bytes = KFormat().formatByteSize(double(QFileInfo(path).size()));
+        QMetaObject::invokeMethod(qApp, [self, url, size, bytes] {
+            // Still the photo it was read for?
+            if (!self || self->m_curFullUrl != url) {
+                return;
+            }
+            self->m_curImgWidth = size.isValid() ? size.width() : 0;
+            self->m_curImgHeight = size.isValid() ? size.height() : 0;
+            self->m_curSizeText = bytes;
+            emit self->currentIndexChanged();
+        }, Qt::QueuedConnection);
+    });
 }
 
 // ── Selection & Collapse Slots ───────────────────────────────────────────────

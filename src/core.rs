@@ -3,6 +3,7 @@
 //! safe clipboard file copy/move operations, 2D keyboard navigation, and persistent zoom.
 
 use std::cmp::Ordering;
+use std::sync::Arc;
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;
@@ -101,21 +102,6 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
     }
 }
 
-pub fn format_bytes(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
-    let mut val = bytes as f64;
-    for (idx, unit) in UNITS.iter().enumerate() {
-        if val < 1024.0 || idx == UNITS.len() - 1 {
-            if idx == 0 {
-                return format!("{bytes} B");
-            }
-            return format!("{val:.1} {unit}");
-        }
-        val /= 1024.0;
-    }
-    format!("{val:.1} GB")
-}
-
 #[derive(Clone, Debug)]
 pub struct ChildDirItem {
     pub name: String,
@@ -125,12 +111,21 @@ pub struct ChildDirItem {
 #[derive(Clone, Debug)]
 pub struct PhotoEntry {
     pub global_index: usize,
-    pub file_name: String,
-    pub file_path: String,
-    pub folder_path: String,
-    pub rel_folder: String,
-    pub thumb_url: String,
-    pub full_url: String,
+    // Shared text: rebuilding the model copies entries without allocating
+    pub file_name: Arc<str>,
+    pub file_path: Arc<str>,
+    pub folder_path: Arc<str>,
+    pub rel_folder: Arc<str>,
+    pub thumb_url: Arc<str>,
+    pub full_url: Arc<str>,
+}
+
+/// The photo entries of one folder as last built, reused while its listing and
+/// the options in `photo_cache_key` stay the same
+pub struct CachedPhotos {
+    pub listing: Arc<Listing>,
+    pub base: String,
+    pub entries: Arc<Vec<PhotoEntry>>,
 }
 
 #[derive(Clone, Debug)]
@@ -266,7 +261,24 @@ pub struct AppCore {
 
     // Directory listings, gathered by background threads
     pub scanner: Option<Scanner>,
-    pub listings: HashMap<String, Listing>,
+    // Shared, so that rebuilding the model never copies them
+    pub listings: im::HashMap<String, Arc<Listing>>,
+    /// Listings have arrived that the model does not show yet
+    pub refresh_pending: bool,
+    /// A bounded pass left listings in the queue
+    pub results_waiting: bool,
+    /// What builds carry over (empty subtrees, photo entries), shared with the
+    /// worker threads that build, and the folders changed since the last build
+    pub build_state: Arc<std::sync::Mutex<crate::builder::BuildState>>,
+    pub dirty: crate::builder::Dirty,
+    /// A build running on a worker thread, and its result once done
+    pub build_rx: Option<std::sync::mpsc::Receiver<(crate::builder::Built, std::time::Duration)>>,
+    /// The listing epoch of the build on screen; older results are thrown away
+    pub applied_epoch: u64,
+    /// Bumped whenever a file's revision changes (its thumbnail URL with it)
+    pub revision_epoch: u64,
+    pub last_refresh: Option<std::time::Instant>,
+    pub refresh_cost: std::time::Duration,
     pub requested: HashSet<String>,
     pub loading_paths: HashSet<String>,
     pub generation: u64,
@@ -368,7 +380,16 @@ impl AppCore {
         Self {
             supported_exts,
             scanner: None,
-            listings: HashMap::new(),
+            listings: im::HashMap::new(),
+            refresh_pending: false,
+            results_waiting: false,
+            build_state: Arc::default(),
+            dirty: Arc::default(),
+            build_rx: None,
+            applied_epoch: 0,
+            revision_epoch: 0,
+            last_refresh: None,
+            refresh_cost: std::time::Duration::ZERO,
             requested: HashSet::new(),
             loading_paths: HashSet::new(),
             generation: 0,
@@ -569,7 +590,7 @@ impl AppCore {
             .iter()
             .filter(|s| s.is_flattened && s.folder_path != AGGREGATE_PATH)
             .find(|s| s.photo_indices.contains(&gidx));
-        Some(flattened.map_or_else(|| photo.folder_path.clone(), |s| s.folder_path.clone()))
+        Some(flattened.map_or_else(|| photo.folder_path.to_string(), |s| s.folder_path.clone()))
     }
 
     pub fn total_selected_count(&self) -> usize {
@@ -663,7 +684,7 @@ impl AppCore {
         let mut photos: Vec<String> = picked
             .into_iter()
             .filter_map(|i| self.photos.get(i))
-            .map(|p| p.file_path.clone())
+            .map(|p| p.file_path.to_string())
             .collect();
         if folders.is_empty() && photos.is_empty() {
             match self.place_of(self.cursor) {
@@ -793,6 +814,7 @@ impl AppCore {
     /// Lists everything shown again, keeping the selection.
     pub fn rescan_current_root(&mut self) {
         self.fresh.clear();
+        self.build_state.lock().unwrap_or_else(|e| e.into_inner()).barren.clear();
         self.invalidate_listings();
         self.refresh_model();
         self.rebuild_file_tree();
@@ -802,14 +824,21 @@ impl AppCore {
 
     /// Listed directories not handed to the watcher yet. Once watched, their
     /// listings are trusted until the watcher reports a change.
+    ///
+    /// Only folders that are shown (and the prime folder) are watched: a tree like
+    /// the home folder has tens of thousands of folders without a single image.
     pub fn take_unwatched(&mut self, limit: usize) -> Vec<String> {
         let room = limit.saturating_sub(self.watched.len());
         let new: Vec<String> = self
-            .listings
-            .keys()
-            .filter(|d| !self.watched.contains(*d) && !self.loading_paths.contains(*d))
+            .sections
+            .iter()
+            .map(|s| s.folder_path.as_str())
+            .chain(std::iter::once(self.root_path.as_str()))
+            .filter(|d| {
+                self.listings.contains_key(*d) && !self.watched.contains(*d) && !self.loading_paths.contains(*d)
+            })
             .take(room)
-            .cloned()
+            .map(str::to_string)
             .collect();
         for dir in &new {
             self.watched.insert(dir.clone());
@@ -825,8 +854,10 @@ impl AppCore {
         }
         self.fresh.remove(dir);
         self.requested.remove(dir);
+        self.forget_barren(dir);
         if !Path::new(dir).is_dir() {
             self.listings.remove(dir);
+            self.forget_barren(dir);
             self.watched.remove(dir);
             self.listing_epoch += 1;
             self.refresh_model();
@@ -845,10 +876,11 @@ impl AppCore {
 
     /// A file was rewritten: its thumbnail has to be read again.
     pub fn file_changed(&mut self, path: &str) -> bool {
-        if !self.photos.iter().any(|p| p.file_path == path) {
+        if !self.photos.iter().any(|p| &*p.file_path == path) {
             return false;
         }
         *self.revisions.entry(path.to_string()).or_insert(0) += 1;
+        self.revision_epoch += 1;
         self.listing_epoch += 1;
         self.refresh_model();
         true
@@ -1370,7 +1402,7 @@ impl AppCore {
                     let sec_idx = self
                         .sections
                         .iter()
-                        .position(|s| &s.folder_path == folder_path)?;
+                        .position(|s| s.folder_path.as_str() == &**folder_path)?;
                     let hrow = *self.section_header_rows.get(sec_idx)?;
                     Some((hrow, hrow))
                 }
@@ -2066,7 +2098,7 @@ impl AppCore {
         for gidx in photo_indices {
             if let Some(p) = self.photos.get(gidx) {
                 if !inside_selected(&p.file_path) {
-                    out.push(p.file_path.clone());
+                    out.push(p.file_path.to_string());
                 }
             }
         }
@@ -2082,7 +2114,7 @@ impl AppCore {
             match self.cursor {
                 CursorTarget::Photo(gidx) => {
                     if let Some(p) = self.photos.get(gidx) {
-                        out.push(p.file_path.clone());
+                        out.push(p.file_path.to_string());
                     }
                 }
                 CursorTarget::Folder(sec_idx) => {
@@ -2369,7 +2401,7 @@ mod tests {
         assert!(core.is_folder_selected(&sub));
 
         // Collapse parks the cursor on the header; expanding returns it
-        let inside = core.photos.iter().position(|p| p.folder_path == sub).unwrap();
+        let inside = core.photos.iter().position(|p| *p.folder_path == *sub).unwrap();
         core.click_photo(inside as i32, NavMode::Normal);
         core.toggle_folder_collapsed(&sub);
         assert!(matches!(core.cursor, CursorTarget::Folder(_)));

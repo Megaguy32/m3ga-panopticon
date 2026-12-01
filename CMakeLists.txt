@@ -42,6 +42,12 @@ add_executable(m3ga-panopticon
 target_compile_definitions(m3ga-panopticon PRIVATE PANOPTICON_VERSION="${PROJECT_VERSION}")
 target_include_directories(m3ga-panopticon PRIVATE cpp)
 
+# For qmlprofiler / QML debugging only: lets a debugger connect, so never in releases
+option(PANOPTICON_QML_DEBUG "Allow qmlprofiler and the QML debugger to connect" OFF)
+if(PANOPTICON_QML_DEBUG)
+    target_compile_definitions(m3ga-panopticon PRIVATE QT_QML_DEBUG)
+endif()
+
 # The QML, compiled ahead of time into a module together with the C++ items it uses
 ecm_add_qml_module(m3ga-panopticon URI io.github.megaguy32.panopticon)
 ecm_target_qml_sources(m3ga-panopticon SOURCES

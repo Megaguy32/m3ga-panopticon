@@ -178,6 +178,7 @@ private:
         QString thumb;
     };
     struct Section {
+        quint64 stamp = 0; // its content, from the core
         QString heading;
         QString folderPath;
         int directCount = 0;
@@ -197,7 +198,7 @@ private:
     };
     struct Live {
         QQuickItem *item = nullptr;
-        int revision = -1;
+        quint64 stamp = 0; // what it was filled with; 0 = nothing yet
     };
     struct Ease {
         bool running = false;
@@ -223,6 +224,7 @@ private:
     void place();
     void assign(QHash<QString, Live> &live, QVector<QQuickItem *> &spare, QQmlComponent *component,
                 const QVector<std::pair<QString, QPointF>> &wanted, bool header,
+                const std::function<quint64(int)> &stampOf,
                 const std::function<void(QQuickItem *, int)> &fill);
     void fillCard(QQuickItem *item, const Photo &photo);
     void fillHeader(QQuickItem *item, const Section &section);
@@ -295,7 +297,10 @@ private:
     QVector<Section> m_sections;
     QHash<int, std::pair<int, int>> m_photoAt;   // photo index -> (section, position)
     QHash<QString, int> m_sectionOf;             // folder -> section
-    int m_revision = 0;
+    // Creating QML items is the costly part of placing: a few milliseconds' worth
+    // per frame, the rest on the next
+    QElapsedTimer m_createBudget;
+    bool m_createDeferred = false;
     bool m_stale = false;
     bool m_reloadQueued = false;
     qreal m_totalHeight = 0;

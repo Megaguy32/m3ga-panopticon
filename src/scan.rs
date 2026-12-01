@@ -148,9 +148,19 @@ impl Scanner {
     }
 
     pub fn request(&self, path: &str, generation: u64) {
+        self.request_many(std::iter::once(path.to_string()), generation);
+    }
+
+    /// Queues several folders under one lock
+    pub fn request_many(&self, paths: impl IntoIterator<Item = String>, generation: u64) {
         if let Ok(mut jobs) = self.queue.jobs.lock() {
-            jobs.push_back((path.to_string(), generation));
-            self.queue.ready.notify_one();
+            let before = jobs.len();
+            jobs.extend(paths.into_iter().map(|p| (p, generation)));
+            match jobs.len() - before {
+                0 => {}
+                1 => self.queue.ready.notify_one(),
+                _ => self.queue.ready.notify_all(),
+            }
         }
     }
 

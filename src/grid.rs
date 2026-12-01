@@ -12,7 +12,10 @@ use crate::core::{AppCore, ModelRow};
 
 use cxx_qt_lib::QString;
 
-use crate::core_api::{GridChild, GridPhoto, GridSection};
+use std::collections::HashSet;
+
+use crate::core::FolderSection;
+use crate::core_api::{GridChild, GridPhoto, GridSection, GridUpdate};
 
 pub(crate) fn grid_sections(core: &AppCore) -> Vec<GridSection> {
     let mut out: Vec<GridSection> = Vec::new();
@@ -23,6 +26,7 @@ pub(crate) fn grid_sections(core: &AppCore) -> Vec<GridSection> {
                     continue;
                 };
                 out.push(GridSection {
+                    stamp: section_stamp(core, sec),
                     heading: QString::from(&sec.heading),
                     folder_path: QString::from(&sec.folder_path),
                     direct_count: sec.photo_indices.len() as i32,
@@ -49,15 +53,99 @@ pub(crate) fn grid_sections(core: &AppCore) -> Vec<GridSection> {
                 section.photos.extend(photo_indices.iter().filter_map(|&i| {
                     core.photos.get(i).map(|p| GridPhoto {
                         index: p.global_index as i32,
-                        name: QString::from(&p.file_name),
-                        path: QString::from(&p.file_path),
-                        thumb: QString::from(&p.thumb_url),
+                        name: QString::from(&*p.file_name),
+                        path: QString::from(&*p.file_path),
+                        thumb: QString::from(&*p.thumb_url),
                     })
                 }));
             }
         }
     }
     out
+}
+
+/// A shown folder's content: what its header says and which photos it shows,
+/// leaving out where it sits (its photos' global numbers follow from that)
+fn section_stamp(core: &AppCore, sec: &FolderSection) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    sec.heading.hash(&mut hasher);
+    sec.folder_path.hash(&mut hasher);
+    sec.photo_indices.len().hash(&mut hasher);
+    sec.is_root.hash(&mut hasher);
+    let collapsed = core.collapsed_folders.contains(&sec.folder_path);
+    collapsed.hash(&mut hasher);
+    sec.is_loading.hash(&mut hasher);
+    sec.is_flattened.hash(&mut hasher);
+    for c in &sec.child_dirs {
+        c.path.hash(&mut hasher);
+    }
+    if !collapsed {
+        for &i in &sec.photo_indices {
+            if let Some(p) = core.photos.get(i) {
+                p.file_name.hash(&mut hasher);
+                p.thumb_url.hash(&mut hasher);
+            }
+        }
+    }
+    hasher.finish()
+}
+
+pub(crate) fn grid_update(core: &AppCore, known: &[u64]) -> GridUpdate {
+    let known: HashSet<u64> = known.iter().copied().collect();
+    let mut update = GridUpdate {
+        stamps: Vec::new(),
+        first_indices: Vec::new(),
+        section_indices: Vec::new(),
+        changed: Vec::new(),
+    };
+    let mut sent = HashSet::new();
+    for row in &core.rows {
+        let ModelRow::Header { section_index } = row else {
+            continue;
+        };
+        let Some(sec) = core.sections.get(*section_index) else {
+            continue;
+        };
+        let collapsed = core.collapsed_folders.contains(&sec.folder_path);
+        let stamp = section_stamp(core, sec);
+        update.stamps.push(stamp);
+        update.first_indices.push(sec.photo_indices.first().map_or(0, |&i| i as i32));
+        update.section_indices.push(*section_index as i32);
+        if known.contains(&stamp) || !sent.insert(stamp) {
+            continue;
+        }
+        update.changed.push(GridSection {
+            stamp,
+            heading: QString::from(&sec.heading),
+            folder_path: QString::from(&sec.folder_path),
+            direct_count: sec.photo_indices.len() as i32,
+            is_root: sec.is_root,
+            section_index: *section_index as i32,
+            collapsed,
+            loading: sec.is_loading,
+            flattened: sec.is_flattened,
+            children: sec
+                .child_dirs
+                .iter()
+                .map(|c| GridChild { name: QString::from(&c.name), path: QString::from(&c.path) })
+                .collect(),
+            photos: if collapsed {
+                Vec::new()
+            } else {
+                sec.photo_indices
+                    .iter()
+                    .filter_map(|&i| core.photos.get(i))
+                    .map(|p| GridPhoto {
+                        index: p.global_index as i32,
+                        name: QString::from(&*p.file_name),
+                        path: QString::from(&*p.file_path),
+                        thumb: QString::from(&*p.thumb_url),
+                    })
+                    .collect()
+            },
+        });
+    }
+    update
 }
 
 pub(crate) fn grid_signature(core: &AppCore) -> u64 {
@@ -138,6 +226,31 @@ mod tests {
         core.collapsed_folders.insert(first);
         core.rebuild_rows();
         assert_ne!(grid_signature(&core), before, "collapsing is a change");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_empty_folder_that_gains_an_image_appears() {
+        let dir = std::env::temp_dir().join(format!("po-barren-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("a/deep/deeper")).unwrap();
+        std::fs::write(dir.join("a/x.png"), b"x").unwrap();
+        let exts = ["png".to_string()].into_iter().collect();
+        let mut core = AppCore::new(exts);
+        core.blocking = true;
+        core.init_target(Some(dir.to_str().unwrap()));
+        let deep = dir.join("a/deep").to_string_lossy().to_string();
+        assert!(core.build_state.lock().unwrap().barren.contains(&deep), "a listed subtree without images is skipped");
+        assert_eq!(core.sections.iter().filter(|s| !s.photo_indices.is_empty()).count(), 1);
+
+        std::fs::write(dir.join("a/deep/deeper/y.png"), b"y").unwrap();
+        let deeper = dir.join("a/deep/deeper").to_string_lossy().to_string();
+        core.directory_changed(&deeper);
+        core.refresh_model();
+        assert!(
+            core.sections.iter().any(|s| s.folder_path == deeper && s.photo_indices.len() == 1),
+            "the folder shows once it holds an image"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

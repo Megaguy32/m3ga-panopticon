@@ -2,6 +2,7 @@
 extern crate cxx_qt;
 extern crate cxx_qt_lib;
 
+mod builder;
 mod core;
 mod core_api;
 mod grid;
