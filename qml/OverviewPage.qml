@@ -220,7 +220,6 @@ Item {
                         spacing: Kirigami.Units.smallSpacing
                         boundsBehavior: Flickable.StopAtBounds
                         clip: true
-                        reuseItems: true
                         model: rowDelegate.hasChips ? rowDelegate.childDirs : []
 
                         delegate: Kirigami.Chip {

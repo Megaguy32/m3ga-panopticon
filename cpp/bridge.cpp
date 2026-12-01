@@ -28,6 +28,7 @@
 #include <QRunnable>
 #include <QThread>
 #include <QThreadPool>
+#include <unistd.h>
 #include <QPainter>
 #include <QDir>
 #include <QEventLoop>
@@ -110,13 +111,20 @@ struct CoreGuard {
 
 // ── Thread-Safe Nearest-Neighbor LRU Thumbnail Provider ──────────────────────
 
+// Thumbnails stay decoded for the whole session: the cache is bounded only by
+// memory, a quarter of what the machine has (at least 1 GiB), and trims what was
+// used longest ago only past that. Scrolling away never evicts anything.
+static qsizetype thumbnailBudget() {
+    const qint64 total = qint64(sysconf(_SC_PHYS_PAGES)) * sysconf(_SC_PAGE_SIZE);
+    return qsizetype(std::max<qint64>(qint64(1) << 30, total / 4));
+}
+
 struct ThumbLruCache {
     using Key = QPair<QString, int>;
     using ListIt = std::list<std::pair<Key, QImage>>::iterator;
 
     QMutex mutex;
-    // Enough to hold a few screens of several folders, so going back is instant
-    qsizetype maxBytes = qsizetype(384) * 1024 * 1024;
+    qsizetype maxBytes = thumbnailBudget();
     qsizetype bytes = 0;
     std::list<std::pair<Key, QImage>> items;
     QHash<Key, ListIt> lookup;
