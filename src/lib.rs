@@ -7,6 +7,7 @@ mod ffi;
 mod grid;
 mod model;
 mod scan;
+mod tree_model;
 
 use std::collections::HashSet;
 use std::ffi::c_void;
@@ -36,6 +37,18 @@ extern "C" {
     ) -> c_int;
 }
 
+/// The one core, for the CXX-Qt objects that read it. The C++ controller owns it
+/// (through the pointer `rust_core_create_from_cfg` returns) and everything runs
+/// on the GUI thread.
+static CORE: std::sync::atomic::AtomicPtr<AppCore> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+pub(crate) fn with_core<R>(f: impl FnOnce(&AppCore) -> R) -> Option<R> {
+    let core = CORE.load(std::sync::atomic::Ordering::Acquire);
+    // SAFETY: set while the core is alive and only read on the GUI thread,
+    // never while a C call is mutating it
+    (!core.is_null()).then(|| f(unsafe { &*core }))
+}
+
 /// Called from C++ AFTER `KIconTheme::initTheme()` and `QApplication` have been constructed
 /// and all Qt6 / KDE `kimageformats` plugins have been enumerated.
 ///
@@ -53,7 +66,9 @@ pub unsafe extern "C" fn rust_core_create_from_cfg(cfg_ptr: *mut c_void) -> *mut
     if let Some(pct) = cfg.initial_zoom {
         core.set_explicit_zoom(pct / 100.0);
     }
-    Box::into_raw(core) as *mut c_void
+    let core = Box::into_raw(core);
+    CORE.store(core, std::sync::atomic::Ordering::Release);
+    core as *mut c_void
 }
 
 /// Destroys the boxed `AppCore` instance allocated by `rust_core_create_from_cfg`.
@@ -64,6 +79,7 @@ pub unsafe extern "C" fn rust_core_create_from_cfg(cfg_ptr: *mut c_void) -> *mut
 #[no_mangle]
 pub unsafe extern "C" fn rust_core_destroy(core_ptr: *mut c_void) {
     if !core_ptr.is_null() {
+        CORE.store(std::ptr::null_mut(), std::sync::atomic::Ordering::Release);
         unsafe {
             drop(Box::from_raw(core_ptr as *mut AppCore));
         }

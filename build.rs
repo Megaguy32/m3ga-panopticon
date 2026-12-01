@@ -4,6 +4,6 @@ fn main() {
     CxxQtBuilder::new()
         .qt_module("Gui")
         .qt_module("Qml")
-        .files(["src/grid.rs"])
+        .files(["src/grid.rs", "src/tree_model.rs"])
         .build();
 }

@@ -326,46 +326,8 @@ pub unsafe extern "C" fn rust_core_show_pixel_grid(core: *const AppCore) -> bool
 // ── File Tree Model Queries & Navigation ─────────────────────────────────────
 
 #[no_mangle]
-pub unsafe extern "C" fn rust_core_tree_row_count(core: *const AppCore) -> i32 {
-    unsafe { &*core }.tree_rows.len() as i32
-}
-
-#[no_mangle]
 pub unsafe extern "C" fn rust_core_tree_current_index(core: *const AppCore) -> i32 {
     unsafe { &*core }.tree_current_index
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn rust_core_tree_row_info(
-    core: *const AppCore,
-    row: i32,
-    cb: WriteStrFn,
-    name_ctx: *mut c_void,
-    path_ctx: *mut c_void,
-    rel_ctx: *mut c_void,
-    out_depth: *mut i32,
-    out_has_children: *mut bool,
-    out_is_expanded: *mut bool,
-    out_photo_count: *mut i32,
-    out_is_location: *mut bool,
-    out_is_loading: *mut bool,
-) -> bool {
-    let core = unsafe { &*core };
-    let Some(tr) = core.tree_rows.get(row.max(0) as usize) else {
-        return false;
-    };
-    send_str(cb, name_ctx, &tr.name);
-    send_str(cb, path_ctx, &tr.path);
-    send_str(cb, rel_ctx, &tr.rel_path);
-    unsafe {
-        *out_depth = tr.depth;
-        *out_has_children = tr.has_children;
-        *out_is_expanded = tr.is_expanded;
-        *out_photo_count = tr.direct_photo_count;
-        *out_is_location = tr.is_location;
-        *out_is_loading = tr.is_loading;
-    }
-    true
 }
 
 #[no_mangle]

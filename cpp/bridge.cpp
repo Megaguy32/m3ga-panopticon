@@ -2,6 +2,7 @@
 #include "navigation.h"
 #include "photogrid.h"
 #include "photos_overview/src/grid.cxxqt.h"
+#include "photos_overview/src/tree_model.cxxqt.h"
 
 #include <algorithm>
 #include <atomic>
@@ -131,22 +132,7 @@ double rust_core_pan_norm_y(const AppCore *core);
 bool rust_core_show_pixel_grid(const AppCore *core);
 
 
-int32_t rust_core_tree_row_count(const AppCore *core);
 int32_t rust_core_tree_current_index(const AppCore *core);
-bool rust_core_tree_row_info(
-    const AppCore *core,
-    int32_t row,
-    WriteStrFn cb,
-    void *name_ctx,
-    void *path_ctx,
-    void *rel_ctx,
-    int32_t *out_depth,
-    bool *out_has_children,
-    bool *out_is_expanded,
-    int32_t *out_photo_count,
-    bool *out_is_location,
-    bool *out_is_loading
-);
 bool rust_core_tree_move_up(AppCore *core);
 bool rust_core_tree_move_down(AppCore *core);
 bool rust_core_tree_select_row(AppCore *core, int32_t row);
@@ -805,113 +791,11 @@ private:
 
 } // namespace
 
-// ── FolderTreeModel Implementation ───────────────────────────────────────────
-
-FolderTreeModel::FolderTreeModel(AppCore *core, QObject *parent)
-    : QAbstractListModel(parent), m_core(core) {
-    sync();
-}
-
-int FolderTreeModel::rowCount(const QModelIndex &parent) const {
-    if (parent.isValid()) {
-        return 0;
-    }
-    return static_cast<int>(m_rows.size());
-}
-
-QHash<int, QByteArray> FolderTreeModel::roleNames() const {
-    return {
-        {NameRole, QByteArrayLiteral("name")},
-        {PathRole, QByteArrayLiteral("path")},
-        {RelPathRole, QByteArrayLiteral("relPath")},
-        {DepthRole, QByteArrayLiteral("depth")},
-        {HasChildrenRole, QByteArrayLiteral("hasChildren")},
-        {IsExpandedRole, QByteArrayLiteral("isExpanded")},
-        {PhotoCountRole, QByteArrayLiteral("photoCount")},
-        {IsLocationRole, QByteArrayLiteral("isLocation")},
-        {TreeLoadingRole, QByteArrayLiteral("isLoading")},
-    };
-}
-
-QVariant FolderTreeModel::data(const QModelIndex &index, int role) const {
-    if (!index.isValid() || index.row() < 0 || index.row() >= m_rows.size()) {
-        return {};
-    }
-    const Row &row = m_rows.at(index.row());
-    switch (role) {
-    case NameRole:
-        return row.name;
-    case PathRole:
-        return row.path;
-    case RelPathRole:
-        return row.relPath;
-    case DepthRole:
-        return row.depth;
-    case HasChildrenRole:
-        return row.hasChildren;
-    case IsExpandedRole:
-        return row.isExpanded;
-    case PhotoCountRole:
-        return row.photoCount;
-    case IsLocationRole:
-        return row.isLocation;
-    case TreeLoadingRole:
-        return row.isLoading;
-    default:
-        return {};
-    }
-}
-
-void FolderTreeModel::sync() {
-    const int n = rust_core_tree_row_count(m_core);
-    QVector<Row> next;
-    next.reserve(n);
-    for (int i = 0; i < n; ++i) {
-        Row row;
-        int32_t depth = 0;
-        int32_t photoCount = 0;
-        if (rust_core_tree_row_info(
-                m_core, i, &write_qstring, &row.name, &row.path, &row.relPath, &depth,
-                &row.hasChildren, &row.isExpanded, &photoCount, &row.isLocation,
-                &row.isLoading
-            )) {
-            row.depth = depth;
-            row.photoCount = photoCount;
-            next.append(row);
-        }
-    }
-
-    const int oldSize = static_cast<int>(m_rows.size());
-    const int newSize = static_cast<int>(next.size());
-    int head = 0;
-    while (head < oldSize && head < newSize && m_rows[head].path == next[head].path) {
-        ++head;
-    }
-    int tail = 0;
-    while (tail < oldSize - head && tail < newSize - head
-           && m_rows[oldSize - 1 - tail].path == next[newSize - 1 - tail].path) {
-        ++tail;
-    }
-
-    if (oldSize - head - tail > 0) {
-        beginRemoveRows({}, head, oldSize - tail - 1);
-        m_rows.remove(head, oldSize - head - tail);
-        endRemoveRows();
-    }
-    if (newSize - head - tail > 0) {
-        beginInsertRows({}, head, newSize - tail - 1);
-        for (int i = head; i < newSize - tail; ++i) {
-            m_rows.insert(i, next[i]);
-        }
-        endInsertRows();
-    }
-    m_rows = std::move(next);
-    if (!m_rows.isEmpty()) {
-        emit dataChanged(index(0), index(static_cast<int>(m_rows.size()) - 1));
-    }
-}
-
 // ── BridgeController Implementation ──────────────────────────────────────────
+
+QObject *BridgeController::treeModel() const {
+    return m_treeModel;
+}
 
 BridgeController *BridgeController::create(QQmlEngine *, QJSEngine *) {
     QJSEngine::setObjectOwnership(s_instance, QJSEngine::CppOwnership);
@@ -927,10 +811,11 @@ BridgeController::BridgeController(
 )
     : QObject(parent),
       m_core(core),
-      m_treeModel(new FolderTreeModel(core, this)),
+      m_treeModel(new FolderTreeModel()),
       m_fullCache(std::move(fullCache)),
       m_clearThumbsFn(std::move(clearThumbsFn)) {
     s_instance = this;
+    m_treeModel->setParent(this);
     // Load persisted user preferences from QSettings
     QSettings settings(QStringLiteral("KDE"), QStringLiteral("photos-overview"));
     const bool showBanner = settings.value(QStringLiteral("showClearSelectionBanner"), true).toBool();
@@ -950,9 +835,7 @@ BridgeController::BridgeController(
     rust_core_set_cell_size(m_core, qRound(m_imageSize * m_overviewZoom), 0);
 
     setupActions();
-    m_treeCurrentPath = m_treeModel->data(
-        m_treeModel->index(rust_core_tree_current_index(m_core)), FolderTreeModel::PathRole
-    ).toString();
+    m_treeCurrentPath = m_treeModel->pathAt(rust_core_tree_current_index(m_core));
 
     m_thumbnailFn = std::move(thumbnailFn);
     m_recent = settings.value(QStringLiteral("recentLocations")).toStringList();
@@ -1582,7 +1465,7 @@ void BridgeController::lowerTreeTop() {
 }
 
 QString BridgeController::treeCurrentFolder() const {
-    return m_treeModel->data(m_treeModel->index(treeCurrentIndex()), FolderTreeModel::PathRole).toString();
+    return m_treeModel->pathAt(treeCurrentIndex());
 }
 
 // ── View Zoom ────────────────────────────────────────────────────────────────
@@ -2380,8 +2263,7 @@ void BridgeController::notifyTree() {
     watchLoading();
     emit treeStateChanged();
     const int row = treeCurrentIndex();
-    const QString path =
-        m_treeModel->data(m_treeModel->index(row), FolderTreeModel::PathRole).toString();
+    const QString path = m_treeModel->pathAt(row);
     if (path != m_treeCurrentPath) {
         m_treeCurrentPath = path;
         emit treeRevealRequested(row);
@@ -2401,7 +2283,7 @@ void BridgeController::treeMoveDown() {
 }
 
 void BridgeController::treeMoveBy(int delta) {
-    const int count = rust_core_tree_row_count(m_core);
+    const int count = m_treeModel->rowCount({});
     if (count <= 0) {
         return;
     }
@@ -3216,8 +3098,7 @@ int run_automated_self_test(QQuickWindow *win, BridgeController *ctrl) {
     send_key(win, Qt::Key_F1, Qt::AltModifier);
     if (!ctrl->treeVisible() || !ctrl->treeFocused()) return fail("Alt+F1 from shown+unfocused must focus tree");
     auto treePath = [ctrl]() {
-        auto *model = qobject_cast<QAbstractItemModel *>(ctrl->treeModel());
-        return model->data(model->index(ctrl->treeCurrentIndex(), 0), FolderTreeModel::PathRole).toString();
+        return qobject_cast<FolderTreeModel *>(ctrl->treeModel())->pathAt(ctrl->treeCurrentIndex());
     };
     const QString realRoot = ctrl->rootPath();
     if (treePath() != realRoot) return fail("Tree should start at the prime folder");
@@ -3240,8 +3121,7 @@ int run_automated_self_test(QQuickWindow *win, BridgeController *ctrl) {
     ctrl->setTreeFocused(true);
     // In the tree, Alt+Up / Alt+Down move only the tree's top
     auto topPath = [ctrl]() {
-        auto *model = qobject_cast<QAbstractItemModel *>(ctrl->treeModel());
-        return model->data(model->index(0, 0), FolderTreeModel::PathRole).toString();
+        return qobject_cast<FolderTreeModel *>(ctrl->treeModel())->pathAt(0);
     };
     send_key(win, Qt::Key_Up, Qt::AltModifier);
     if (topPath() == realRoot || ctrl->rootPath() != realRoot) {
