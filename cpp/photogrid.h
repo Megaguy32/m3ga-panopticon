@@ -188,6 +188,15 @@ private:
         bool collapsed = false;
         bool loading = false;
         bool flattened = false;
+        // Its photos are numbered first .. first + count - 1. Their data is
+        // streamed in after the section appears (see stream()); until then its
+        // space is reserved and empty.
+        int first = 0;
+        int count = 0;
+        bool loaded = false;
+        // When it appeared and when its photos arrived (m_clock): what is new fades in
+        qint64 bornAt = -1;
+        qint64 loadedAt = -1;
         QVector<Photo> photos;
         // Layout, in content coordinates
         qreal headerY = 0;
@@ -219,13 +228,21 @@ private:
     Metrics metricsFor(qreal zoom, qreal factor, qreal width) const;
     qreal headerSpace(int sectionIndex, qreal zoom) const;
     void reload();
+    // Where photo `index` is: (section, position), or (-1, -1)
+    std::pair<int, int> locate(int index) const;
+    // Fetches a section's photo data now; false if the core has moved on
+    bool loadSection(int s);
+    // Fetches photo data for a few milliseconds, nearest the view first
+    void stream();
+    QString photoPath(int index);
     void reloadLater();
     void layout();
     void place();
-    void assign(QHash<QString, Live> &live, QVector<QQuickItem *> &spare, QQmlComponent *component,
-                const QVector<std::pair<QString, QPointF>> &wanted, bool header,
-                const std::function<quint64(int)> &stampOf,
-                const std::function<void(QQuickItem *, int)> &fill);
+    // Returns the positions in `wanted` that got an item of their own just now
+    QVector<int> assign(QHash<QString, Live> &live, QVector<QQuickItem *> &spare, QQmlComponent *component,
+                        const QVector<std::pair<QString, QPointF>> &wanted, bool header,
+                        const std::function<quint64(int)> &stampOf,
+                        const std::function<void(QQuickItem *, int)> &fill);
     void fillCard(QQuickItem *item, const Photo &photo);
     void fillHeader(QQuickItem *item, const Section &section);
     void refreshStates();
@@ -295,7 +312,6 @@ private:
     qreal m_wheelPending = 0;
 
     QVector<Section> m_sections;
-    QHash<int, std::pair<int, int>> m_photoAt;   // photo index -> (section, position)
     QHash<QString, int> m_sectionOf;             // folder -> section
     // Creating QML items is the costly part of placing: a few milliseconds' worth
     // per frame, the rest on the next

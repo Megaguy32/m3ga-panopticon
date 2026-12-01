@@ -106,6 +106,8 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
 pub struct ChildDirItem {
     pub name: String,
     pub path: String,
+    /// Still being read below, and no images found there yet
+    pub loading: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -126,6 +128,8 @@ pub struct CachedPhotos {
     pub listing: Arc<Listing>,
     pub base: String,
     pub entries: Arc<Vec<PhotoEntry>>,
+    /// Unique to these entries: a section's stamp is made from it
+    pub id: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -138,6 +142,9 @@ pub struct FolderSection {
     pub is_loading: bool,
     pub photo_indices: Vec<usize>,
     pub child_dirs: Vec<ChildDirItem>,
+    /// What it shows (heading, state, which photos, which subfolders), apart
+    /// from where it sits: the grid reads again only sections whose stamp changed
+    pub stamp: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -149,6 +156,59 @@ pub enum ModelRow {
         section_index: usize,
         photo_indices: Vec<usize>,
     },
+}
+
+/// How sections and their photos fall into rows of a given width
+#[derive(Default)]
+pub struct RowGrouping {
+    pub rows: Vec<ModelRow>,
+    pub section_header_rows: Vec<usize>,
+    pub photo_positions: Vec<PhotoGridPos>,
+    pub hidden_sections: Vec<bool>,
+}
+
+/// Groups `sections` into rows of `columns` photos; the photos of collapsed
+/// folders, and the sections inside them, are left out
+pub fn group_rows(
+    sections: &[FolderSection],
+    photo_count: usize,
+    columns: usize,
+    collapsed: &HashSet<String>,
+) -> RowGrouping {
+    let cols = columns.max(1);
+    let mut g = RowGrouping::default();
+    g.photo_positions.resize(photo_count, PhotoGridPos::default());
+    // The outermost collapsed folder still open above the current section
+    let mut folded: Option<(&str, usize)> = None;
+    for (sec_idx, sec) in sections.iter().enumerate() {
+        if let Some((folder, header_row)) = folded {
+            if crate::model::is_inside(&sec.folder_path, folder) {
+                // Hidden with its parent; scrolling to it lands on that header
+                g.section_header_rows.push(header_row);
+                g.hidden_sections.push(true);
+                continue;
+            }
+            folded = None;
+        }
+        let header_row = g.rows.len();
+        g.section_header_rows.push(header_row);
+        g.hidden_sections.push(false);
+        g.rows.push(ModelRow::Header { section_index: sec_idx });
+        if collapsed.contains(&sec.folder_path) {
+            folded = Some((sec.folder_path.as_str(), header_row));
+            continue;
+        }
+        for chunk in sec.photo_indices.chunks(cols) {
+            let list_row = g.rows.len();
+            for (col, &gidx) in chunk.iter().enumerate() {
+                if let Some(pos) = g.photo_positions.get_mut(gidx) {
+                    *pos = PhotoGridPos { list_row, header_row, col, visible: true };
+                }
+            }
+            g.rows.push(ModelRow::Photos { section_index: sec_idx, photo_indices: chunk.to_vec() });
+        }
+    }
+    g
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -997,57 +1057,15 @@ impl AppCore {
     }
 
     pub fn rebuild_rows(&mut self) {
-        let cols = self.columns.max(1);
-        self.rows.clear();
-        self.section_header_rows.clear();
-        self.photo_positions.clear();
-        self.photo_positions
-            .resize(self.photos.len(), PhotoGridPos::default());
+        let grouped = group_rows(&self.sections, self.photos.len(), self.columns, &self.collapsed_folders);
+        self.set_rows(grouped);
+    }
 
-        self.hidden_sections.clear();
-        // The outermost collapsed folder still open above the current section
-        let mut folded: Option<(String, usize)> = None;
-        for (sec_idx, sec) in self.sections.iter().enumerate() {
-            if let Some((folder, header_row)) = &folded {
-                if is_inside(&sec.folder_path, folder) {
-                    // Hidden with its parent; scrolling to it lands on that header
-                    self.section_header_rows.push(*header_row);
-                    self.hidden_sections.push(true);
-                    continue;
-                }
-                folded = None;
-            }
-            let header_row = self.rows.len();
-            self.section_header_rows.push(header_row);
-            self.hidden_sections.push(false);
-            self.rows.push(ModelRow::Header {
-                section_index: sec_idx,
-            });
-            if self.collapsed_folders.contains(&sec.folder_path) {
-                folded = Some((sec.folder_path.clone(), header_row));
-            }
-
-            if self.collapsed_folders.contains(&sec.folder_path) {
-                continue;
-            }
-
-            for chunk in sec.photo_indices.chunks(cols) {
-                let list_row = self.rows.len();
-                let vec_chunk = chunk.to_vec();
-                for (col_idx, &gidx) in vec_chunk.iter().enumerate() {
-                    self.photo_positions[gidx] = PhotoGridPos {
-                        list_row,
-                        header_row,
-                        col: col_idx,
-                        visible: true,
-                    };
-                }
-                self.rows.push(ModelRow::Photos {
-                    section_index: sec_idx,
-                    photo_indices: vec_chunk,
-                });
-            }
-        }
+    pub fn set_rows(&mut self, grouped: RowGrouping) {
+        self.rows = grouped.rows;
+        self.section_header_rows = grouped.section_header_rows;
+        self.photo_positions = grouped.photo_positions;
+        self.hidden_sections = grouped.hidden_sections;
     }
 
     // ── Expandable Left File Tree ────────────────────────────────────────────

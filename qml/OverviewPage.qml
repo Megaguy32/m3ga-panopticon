@@ -52,6 +52,11 @@ Item {
 
         Item {
             id: rowDelegate
+            // A folder that has just appeared fades in (the grid calls this). An
+            // animator runs on the render thread: a busy GUI thread never holds it up.
+            function appear() { headerAppear.restart() }
+            OpacityAnimator { id: headerAppear; target: rowDelegate; from: 0; to: 1; duration: Kirigami.Units.shortDuration }
+            onVisibleChanged: if (!visible) { headerAppear.stop(); opacity = 1 }
             property string heading
             property string folderPath
             property int directCount
@@ -215,10 +220,14 @@ Item {
                         spacing: Kirigami.Units.smallSpacing
                         boundsBehavior: Flickable.StopAtBounds
                         clip: true
+                        reuseItems: true
                         model: rowDelegate.hasChips ? rowDelegate.childDirs : []
 
                         delegate: Kirigami.Chip {
+                            id: chip
                             required property var modelData
+                            // Undetermined: still being read, no images found in it yet
+                            readonly property bool waiting: modelData.loading === true
                             anchors.verticalCenter: parent ? parent.verticalCenter : undefined
                             closable: false
                             checkable: false
@@ -227,7 +236,32 @@ Item {
                             text: modelData.name + "/"
                             height: Math.round(Kirigami.Units.gridUnit * 1.6 * grid.restZoom) - 2
                             font.pointSize: Kirigami.Theme.defaultFont.pointSize * grid.restTextZoom
+                            opacity: waiting ? 0.7 : 1
                             onClicked: grid.openFolder(modelData.path)
+
+                            // Only for folders that take a while: a quick one never flashes it
+                            Timer {
+                                id: slowTimer
+                                interval: 200
+                                running: chip.waiting
+                                onTriggered: spinner.shown = true
+                            }
+                            onWaitingChanged: if (!waiting) spinner.shown = false
+                            ListView.onPooled: { slowTimer.stop(); spinner.shown = false }
+
+                            QQC2.BusyIndicator {
+                                id: spinner
+                                property bool shown: false
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.left: parent.left
+                                anchors.leftMargin: Math.round(chip.height * 0.12)
+                                width: Math.round(chip.height * 0.62)
+                                height: width
+                                running: shown
+                                visible: opacity > 0
+                                opacity: shown ? 1 : 0
+                                Behavior on opacity { OpacityAnimator { duration: Kirigami.Units.shortDuration } }
+                            }
                         }
                     }
                 }
@@ -241,6 +275,11 @@ Item {
 
         Rectangle {
             id: photoCard
+            // A card whose photo has just arrived fades in (the grid calls this), on
+            // the render thread
+            function appear() { cardAppear.restart() }
+            OpacityAnimator { id: cardAppear; target: photoCard; from: 0; to: 1; duration: Kirigami.Units.shortDuration }
+            onVisibleChanged: if (!visible) { cardAppear.stop(); opacity = 1 }
             property int photoIndex: -1
             property string fileName
             property string filePath
@@ -294,6 +333,8 @@ Item {
                     asynchronous: true
                     cache: true
                     smooth: implicitWidth > paintedWidth + 1
+                    opacity: status === Image.Ready ? 1 : 0
+                    Behavior on opacity { OpacityAnimator { duration: Kirigami.Units.shortDuration } }
                 }
             }
 

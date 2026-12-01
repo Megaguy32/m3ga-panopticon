@@ -54,6 +54,7 @@ pub mod ffi {
     struct GridChild {
         name: QString,
         path: QString,
+        loading: bool,
     }
 
     struct GridPhoto {
@@ -71,7 +72,16 @@ pub mod ffi {
         stamps: Vec<u64>,
         first_indices: Vec<i32>,
         section_indices: Vec<i32>,
+        /// How many photos each shows (none while collapsed)
+        counts: Vec<i32>,
+        /// Header data only: photos are fetched per folder with grid_photos
         changed: Vec<GridSection>,
+    }
+
+    /// One folder's photos, if it still has the stamp asked for
+    struct GridPhotos {
+        current: bool,
+        photos: Vec<GridPhoto>,
     }
 
     /// A folder shown in the grid: its header and its photos
@@ -148,6 +158,7 @@ pub mod ffi {
         fn grid_sections(core: &AppCore) -> Vec<GridSection>;
         /// Only the folders the grid does not already hold (by stamp)
         fn grid_update(core: &AppCore, known: &[u64]) -> GridUpdate;
+        fn grid_photos(core: &AppCore, section_index: i32, stamp: u64) -> GridPhotos;
         fn grid_signature(core: &AppCore) -> u64;
         fn grid_row_folder(core: &AppCore, row: i32) -> QString;
 
@@ -236,8 +247,8 @@ pub mod ffi {
 use ffi::{Crumb, GridRows, PhotoInfo, TreeActivation};
 pub(crate) use ffi::{GridChild, GridPhoto, GridSection};
 
-pub(crate) use crate::grid::{grid_row_folder, grid_sections, grid_signature, grid_update};
-pub(crate) use ffi::GridUpdate;
+pub(crate) use crate::grid::{grid_photos, grid_row_folder, grid_sections, grid_signature, grid_update};
+pub(crate) use ffi::{GridPhotos, GridUpdate};
 
 fn qs(s: &str) -> QString {
     QString::from(s)

@@ -1,6 +1,8 @@
 #include "photogrid.h"
 #include "profile.h"
 
+#include <algorithm>
+
 #include <QGuiApplication>
 #include <QSGGeometryNode>
 #include <QSGVertexColorMaterial>
@@ -349,6 +351,7 @@ void PhotoGrid::reload() {
     for (size_t k = 0; k < update.stamps.size(); ++k) {
         const quint64 stamp = update.stamps[k];
         Section s;
+        const int first = update.first_indices[k];
         if (const rcore::GridSection *g = changed.value(stamp)) {
             s.stamp = stamp;
             s.heading = g->heading;
@@ -360,37 +363,122 @@ void PhotoGrid::reload() {
             s.flattened = g->flattened;
             for (const rcore::GridChild &child : g->children) {
                 s.childDirs.append(QVariantMap{{QStringLiteral("name"), child.name},
-                                               {QStringLiteral("path"), child.path}});
-            }
-            s.photos.reserve(qsizetype(g->photos.size()));
-            for (const rcore::GridPhoto &p : g->photos) {
-                s.photos.append({p.index, p.name, p.path, p.thumb});
+                                               {QStringLiteral("path"), child.path},
+                                               {QStringLiteral("loading"), child.loading}});
             }
         } else {
             s = m_sections[held.value(stamp)];
             // Earlier folders may have come or gone: renumber its photos
-            const int first = update.first_indices[k];
             if (!s.photos.isEmpty() && s.photos.first().index != first) {
                 for (int i = 0; i < s.photos.size(); ++i) {
                     s.photos[i].index = first + i;
                 }
             }
         }
+        if (s.bornAt < 0 && !m_sectionOf.contains(s.folderPath)) {
+            s.bornAt = m_clock.elapsed(); // a folder that was not shown before
+        }
         s.sectionIndex = update.section_indices[k];
+        s.first = first;
+        s.count = update.counts[k];
         next.append(std::move(s));
     }
     m_sections = std::move(next);
-    m_photoAt.clear();
     m_sectionOf.clear();
     for (int s = 0; s < m_sections.size(); ++s) {
         m_sectionOf.insert(m_sections[s].folderPath, s);
-        const auto &photos = m_sections[s].photos;
-        for (int i = 0; i < photos.size(); ++i) {
-            m_photoAt.insert(photos[i].index, {s, i});
-        }
     }
     m_needLayout = true;
     polish();
+}
+
+std::pair<int, int> PhotoGrid::locate(int index) const {
+    // Sections hold consecutive numbers, in order
+    auto it = std::upper_bound(m_sections.cbegin(), m_sections.cend(), index,
+                               [](int i, const Section &s) { return i < s.first; });
+    while (it != m_sections.cbegin()) {
+        --it;
+        if (index >= it->first && index < it->first + it->count) {
+            return {int(it - m_sections.cbegin()), index - it->first};
+        }
+        if (it->count > 0) {
+            break; // an earlier section with photos ends before index
+        }
+    }
+    return {-1, -1};
+}
+
+bool PhotoGrid::loadSection(int s) {
+    Section &section = m_sections[s];
+    if (section.loaded) {
+        return true;
+    }
+    PANO_PROFILE("grid: stream in photos");
+    const rcore::GridPhotos got = rcore::grid_photos(*m_ctrl->core(), section.sectionIndex, section.stamp);
+    if (!got.current) {
+        return false; // a reload is on its way
+    }
+    section.photos.clear();
+    section.photos.reserve(qsizetype(got.photos.size()));
+    for (const rcore::GridPhoto &p : got.photos) {
+        section.photos.append({p.index, p.name, p.path, p.thumb});
+    }
+    section.loaded = true;
+    section.loadedAt = m_clock.elapsed();
+    return true;
+}
+
+QString PhotoGrid::photoPath(int index) {
+    const auto [s, i] = locate(index);
+    if (s < 0 || !loadSection(s) || i >= m_sections[s].photos.size()) {
+        return {};
+    }
+    return m_sections[s].photos[i].path;
+}
+
+void PhotoGrid::stream() {
+    if (!m_ctrl || m_sections.isEmpty() || m_laidWidth < 0) {
+        return;
+    }
+    // Nearest the view first: what is in view, then a screen either side (where
+    // scrolling goes next), then outwards until every section is in
+    QElapsedTimer budget;
+    budget.start();
+    const qreal view = height();
+    const qreal top = m_position;
+    const qreal bottom = m_position + view;
+    const int at = std::max(0, sectionAt(top));
+    bool placeAgain = false;
+    bool more = false;
+    for (int step = 0; step < 2 * m_sections.size(); ++step) {
+        const int s = step % 2 == 0 ? at + step / 2 : at - 1 - step / 2;
+        if (s < 0 || s >= m_sections.size()) {
+            if (at + step / 2 >= m_sections.size() && at - 1 - step / 2 < 0) {
+                break;
+            }
+            continue;
+        }
+        Section &section = m_sections[s];
+        if (section.loaded || section.count == 0) {
+            continue;
+        }
+        if (budget.elapsed() >= 3) {
+            more = true;
+            break;
+        }
+        if (!loadSection(s)) {
+            continue;
+        }
+        if (section.end >= top - view && section.headerY <= bottom + view) {
+            placeAgain = true;
+        }
+    }
+    if (placeAgain) {
+        place();
+    }
+    if (more) {
+        QTimer::singleShot(0, this, [this] { polish(); }); // the next slice, next frame
+    }
 }
 
 // ── Layout ───────────────────────────────────────────────────────────────────
@@ -454,6 +542,7 @@ void PhotoGrid::updatePolish() {
         place();
         placeOverlays();
     }
+    stream();
     feedThumbnails();
 }
 
@@ -489,26 +578,26 @@ PhotoGrid::Anchor PhotoGrid::anchorAt(qreal viewY) const {
     const Section &section = m_sections[s];
     anchor.valid = true;
     anchor.viewY = viewY;
-    if (logical < section.photosY || section.photos.isEmpty()) {
+    if (logical < section.photosY || section.count == 0) {
         anchor.folder = section.folderPath;
         anchor.fraction = (logical - section.headerY) / std::max<qreal>(1, section.headerHeight);
         return anchor;
     }
     const int row = std::max(0, int((logical - section.photosY) / m_m.rowHeight));
-    const int i = std::min<int>(section.photos.size() - 1, row * m_m.columns);
-    anchor.photo = section.photos[i].index;
+    const int i = std::min<int>(section.count - 1, row * m_m.columns);
+    anchor.photo = section.first + i;
     anchor.fraction = (logical - (section.photosY + row * m_m.rowHeight)) / m_m.rowHeight;
     return anchor;
 }
 
 qreal PhotoGrid::anchorTarget(const Anchor &anchor) const {
     if (anchor.photo >= 0) {
-        const auto found = m_photoAt.constFind(anchor.photo);
-        if (found == m_photoAt.cend()) {
+        const auto [s, i] = locate(anchor.photo);
+        if (s < 0) {
             return -1;
         }
-        const Section &section = m_sections[found->first];
-        const qreal rowY = section.photosY + (found->second / m_m.columns) * m_m.rowHeight;
+        const Section &section = m_sections[s];
+        const qreal rowY = section.photosY + (i / m_m.columns) * m_m.rowHeight;
         return rowY + anchor.fraction * m_m.rowHeight - anchor.viewY;
     }
     const auto s = m_sectionOf.constFind(anchor.folder);
@@ -534,7 +623,7 @@ void PhotoGrid::layout() {
         s.headerHeight = m_m.headerCardHeight + (s.chips() ? m_m.chipRowHeight : 0)
                        + headerSpace(s.sectionIndex, m_zoom);
         s.photosY = y + s.headerHeight + qRound(m_mediumSpacing);
-        const int rows = (s.photos.size() + m_m.columns - 1) / m_m.columns;
+        const int rows = (s.count + m_m.columns - 1) / m_m.columns;
         s.end = s.photosY + rows * m_m.rowHeight;
         y = s.end;
     }
@@ -663,7 +752,8 @@ void PhotoGrid::place() {
         }
         const int firstRow = std::max(0, int(std::floor((top - section.photosY) / m_m.rowHeight)));
         const int lastRow = int(std::ceil((bottom - section.photosY) / m_m.rowHeight));
-        const int last = std::min<int>(section.photos.size(), lastRow * m_m.columns);
+        // Not streamed in yet: its space stays reserved
+        const int last = section.loaded ? std::min<int>(section.photos.size(), lastRow * m_m.columns) : 0;
         for (int i = firstRow * m_m.columns; i < last; ++i) {
             wantedCards.append({unique(section.photos[i].path),
                                 QPointF(std::round((i % m_m.columns) * step),
@@ -676,13 +766,15 @@ void PhotoGrid::place() {
     // header's folder chips, for one, rebuilds them
     m_createBudget.start();
     m_createDeferred = false;
-    assign(m_headers, m_spareHeaders, m_headerDelegate, wantedHeaders, true,
+    const qint64 now = m_clock.elapsed();
+    auto isNew = [now](qint64 at) { return at >= 0 && now - at < 300; };
+    const QVector<int> freshHeaders = assign(m_headers, m_spareHeaders, m_headerDelegate, wantedHeaders, true,
         [&](int k) {
             const Section &s = m_sections[headerSections[k]];
             return quint64(qHashMulti(1, s.stamp, s.sectionIndex)) | 1;
         },
         [&](QQuickItem *item, int k) { fillHeader(item, m_sections[headerSections[k]]); });
-    assign(m_cards, m_spareCards, m_cardDelegate, wantedCards, false,
+    const QVector<int> freshCards = assign(m_cards, m_spareCards, m_cardDelegate, wantedCards, false,
         [&](int k) {
             const Photo &p = m_sections[cardPhotos[k].first].photos[cardPhotos[k].second];
             return quint64(qHashMulti(2, p.index, p.path, p.name, p.thumb)) | 1;
@@ -690,6 +782,16 @@ void PhotoGrid::place() {
         [&](QQuickItem *item, int k) {
             fillCard(item, m_sections[cardPhotos[k].first].photos[cardPhotos[k].second]);
         });
+    for (int k : freshHeaders) {
+        if (isNew(m_sections[headerSections[k]].bornAt)) {
+            QMetaObject::invokeMethod(m_headers.value(wantedHeaders[k].first).item, "appear");
+        }
+    }
+    for (int k : freshCards) {
+        if (isNew(m_sections[cardPhotos[k].first].loadedAt)) {
+            QMetaObject::invokeMethod(m_cards.value(wantedCards[k].first).item, "appear");
+        }
+    }
     if (m_createDeferred) {
         QTimer::singleShot(0, this, [this] { polish(); });
     }
@@ -717,10 +819,11 @@ void PhotoGrid::place() {
     m_placing = false;
 }
 
-void PhotoGrid::assign(QHash<QString, Live> &live, QVector<QQuickItem *> &spare, QQmlComponent *component,
+QVector<int> PhotoGrid::assign(QHash<QString, Live> &live, QVector<QQuickItem *> &spare, QQmlComponent *component,
                        const QVector<std::pair<QString, QPointF>> &wanted, bool header,
                        const std::function<quint64(int)> &stampOf,
                        const std::function<void(QQuickItem *, int)> &fill) {
+    QVector<int> fresh;
     Q_UNUSED(header)
     QSet<QString> keys;
     keys.reserve(wanted.size());
@@ -751,6 +854,7 @@ void PhotoGrid::assign(QHash<QString, Live> &live, QVector<QQuickItem *> &spare,
                 continue;
             }
             found = live.insert(wanted[k].first, {item, 0});
+            fresh.append(k);
         }
         const quint64 stamp = stampOf(k);
         if (found->stamp != stamp) {
@@ -760,6 +864,7 @@ void PhotoGrid::assign(QHash<QString, Live> &live, QVector<QQuickItem *> &spare,
         found->item->setPosition(wanted[k].second);
         found->item->setVisible(true);
     }
+    return fresh;
 }
 
 // Selection and cursor, after either changed
@@ -859,12 +964,11 @@ QRectF PhotoGrid::cursorRect() const {
     }
     const int index = m_ctrl->cursorPhotoIndex();
     if (index >= 0) {
-        const auto found = m_photoAt.constFind(index);
-        if (found == m_photoAt.cend()) {
+        const auto [sec, i] = locate(index);
+        if (sec < 0) {
             return {};
         }
-        const Section &s = m_sections[found->first];
-        const int i = found->second;
+        const Section &s = m_sections[sec];
         return QRectF((i % m_m.columns) * (m_m.cell + m_m.gap),
                       s.photosY + (i / m_m.columns) * m_m.rowHeight, m_m.cardSize, m_m.cardHeight);
     }
@@ -902,10 +1006,10 @@ int PhotoGrid::photoAt(QPointF point) const {
     const int column = int(point.x() / step);
     const int i = row * m_m.columns + column;
     if (column >= m_m.columns || point.x() - column * step > m_m.cell || within > m_m.cardHeight
-        || i >= section.photos.size()) {
+        || i >= section.count) {
         return -1;
     }
-    return section.photos[i].index;
+    return section.first + i;
 }
 
 int PhotoGrid::headerAt(QPointF point) const {
@@ -961,10 +1065,10 @@ QVector<PhotoGrid::MapRow> PhotoGrid::mapRows() const {
     for (const Section &s : m_sections) {
         rows.append({s.headerY, s.photosY - s.headerY, true, s.collapsed, -1, 0, s.folderPath,
                      s.heading + QStringLiteral(" (") + QString::number(s.directCount) + QLatin1Char(')')});
-        for (int i = 0; i < s.photos.size(); i += m_m.columns) {
+        for (int i = 0; i < s.count; i += m_m.columns) {
             const qreal y = s.photosY + (i / m_m.columns) * m_m.rowHeight;
-            rows.append({y, std::min<qreal>(m_m.rowHeight, s.end - y), false, s.collapsed, s.photos[i].index,
-                         int(std::min<qsizetype>(m_m.columns, s.photos.size() - i)), s.folderPath,
+            rows.append({y, std::min<qreal>(m_m.rowHeight, s.end - y), false, s.collapsed, s.first + i,
+                         std::min(m_m.columns, s.count - i), s.folderPath,
                          rows.last().label});
         }
     }
@@ -1045,9 +1149,9 @@ void PhotoGrid::showCursor() {
     qreal top = rect.top();
     // A photo in a folder's first row brings the folder's header along
     if (m_ctrl->cursorPhotoIndex() >= 0) {
-        const auto found = m_photoAt.constFind(m_ctrl->cursorPhotoIndex());
-        if (found != m_photoAt.cend() && found->second < m_m.columns) {
-            top = m_sections[found->first].headerY;
+        const auto [sec, i] = locate(m_ctrl->cursorPhotoIndex());
+        if (sec >= 0 && i < m_m.columns) {
+            top = m_sections[sec].headerY;
         }
     }
     if (top - room < base) {
@@ -1244,7 +1348,7 @@ void PhotoGrid::updateBand() {
         if (!section.isRoot && cardStart <= bottom && cardEnd >= top) {
             folders.append(section.folderPath);
         }
-        const int rows = (section.photos.size() + m_m.columns - 1) / m_m.columns;
+        const int rows = (section.count + m_m.columns - 1) / m_m.columns;
         const int firstRow = std::max(0, int((top - section.photosY - m_m.cardHeight) / m_m.rowHeight));
         for (int row = firstRow; row < rows; ++row) {
             const qreal y = section.photosY + row * m_m.rowHeight;
@@ -1257,8 +1361,8 @@ void PhotoGrid::updateBand() {
             for (int c = 0; c < m_m.columns; ++c) {
                 const int i = row * m_m.columns + c;
                 const qreal x = c * step;
-                if (i < section.photos.size() && x <= right && x + m_m.cell >= left) {
-                    covered.append(section.photos[i].index);
+                if (i < section.count && x <= right && x + m_m.cell >= left) {
+                    covered.append(section.first + i);
                 }
             }
         }
@@ -1373,10 +1477,7 @@ void PhotoGrid::photoClicked(int index, int button, int modifiers) {
         if (!m_ctrl->isPhotoSelected(index)) {
             m_ctrl->clickPhoto(index, 0);
         }
-        const auto found = m_photoAt.constFind(index);
-        const QString path = found == m_photoAt.cend() ? QString()
-                                                       : m_sections[found->first].photos[found->second].path;
-        emit photoMenuRequested(index, path, 0, 0, true);
+        emit photoMenuRequested(index, photoPath(index), 0, 0, true);
         return;
     }
     m_ctrl->clickPhoto(index, clickModeFor(modifiers));
@@ -1459,8 +1560,7 @@ void PhotoGrid::openContextMenu() {
     const QRectF rect = cursorRect();
     const int index = m_ctrl->cursorPhotoIndex();
     if (!rect.isNull() && index >= 0) {
-        const auto found = m_photoAt.constFind(index);
-        emit photoMenuRequested(index, m_sections[found->first].photos[found->second].path, rect.center().x(),
+        emit photoMenuRequested(index, photoPath(index), rect.center().x(),
                                 std::clamp(rect.center().y() - m_position, 0.0, height()), false);
         return;
     }

@@ -15,7 +15,7 @@ use cxx_qt_lib::QString;
 use std::collections::HashSet;
 
 use crate::core::FolderSection;
-use crate::core_api::{GridChild, GridPhoto, GridSection, GridUpdate};
+use crate::core_api::{GridChild, GridPhoto, GridPhotos, GridSection, GridUpdate};
 
 pub(crate) fn grid_sections(core: &AppCore) -> Vec<GridSection> {
     let mut out: Vec<GridSection> = Vec::new();
@@ -41,6 +41,7 @@ pub(crate) fn grid_sections(core: &AppCore) -> Vec<GridSection> {
                         .map(|c| GridChild {
                             name: QString::from(&c.name),
                             path: QString::from(&c.path),
+                            loading: c.loading,
                         })
                         .collect(),
                     photos: Vec::new(),
@@ -67,27 +68,9 @@ pub(crate) fn grid_sections(core: &AppCore) -> Vec<GridSection> {
 /// A shown folder's content: what its header says and which photos it shows,
 /// leaving out where it sits (its photos' global numbers follow from that)
 fn section_stamp(core: &AppCore, sec: &FolderSection) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    sec.heading.hash(&mut hasher);
-    sec.folder_path.hash(&mut hasher);
-    sec.photo_indices.len().hash(&mut hasher);
-    sec.is_root.hash(&mut hasher);
+    // Computed by the build; whether it is collapsed is the view's
     let collapsed = core.collapsed_folders.contains(&sec.folder_path);
-    collapsed.hash(&mut hasher);
-    sec.is_loading.hash(&mut hasher);
-    sec.is_flattened.hash(&mut hasher);
-    for c in &sec.child_dirs {
-        c.path.hash(&mut hasher);
-    }
-    if !collapsed {
-        for &i in &sec.photo_indices {
-            if let Some(p) = core.photos.get(i) {
-                p.file_name.hash(&mut hasher);
-                p.thumb_url.hash(&mut hasher);
-            }
-        }
-    }
-    hasher.finish()
+    sec.stamp ^ if collapsed { 0x9e37_79b9_7f4a_7c15 } else { 0 }
 }
 
 pub(crate) fn grid_update(core: &AppCore, known: &[u64]) -> GridUpdate {
@@ -96,6 +79,7 @@ pub(crate) fn grid_update(core: &AppCore, known: &[u64]) -> GridUpdate {
         stamps: Vec::new(),
         first_indices: Vec::new(),
         section_indices: Vec::new(),
+        counts: Vec::new(),
         changed: Vec::new(),
     };
     let mut sent = HashSet::new();
@@ -111,6 +95,7 @@ pub(crate) fn grid_update(core: &AppCore, known: &[u64]) -> GridUpdate {
         update.stamps.push(stamp);
         update.first_indices.push(sec.photo_indices.first().map_or(0, |&i| i as i32));
         update.section_indices.push(*section_index as i32);
+        update.counts.push(if collapsed { 0 } else { sec.photo_indices.len() as i32 });
         if known.contains(&stamp) || !sent.insert(stamp) {
             continue;
         }
@@ -127,57 +112,47 @@ pub(crate) fn grid_update(core: &AppCore, known: &[u64]) -> GridUpdate {
             children: sec
                 .child_dirs
                 .iter()
-                .map(|c| GridChild { name: QString::from(&c.name), path: QString::from(&c.path) })
+                .map(|c| GridChild { name: QString::from(&c.name), path: QString::from(&c.path), loading: c.loading })
                 .collect(),
-            photos: if collapsed {
-                Vec::new()
-            } else {
-                sec.photo_indices
-                    .iter()
-                    .filter_map(|&i| core.photos.get(i))
-                    .map(|p| GridPhoto {
-                        index: p.global_index as i32,
-                        name: QString::from(&*p.file_name),
-                        path: QString::from(&*p.file_path),
-                        thumb: QString::from(&*p.thumb_url),
-                    })
-                    .collect()
-            },
+            photos: Vec::new(),
         });
     }
     update
 }
 
+pub(crate) fn grid_photos(core: &AppCore, section_index: i32, stamp: u64) -> GridPhotos {
+    let section = usize::try_from(section_index).ok().and_then(|i| core.sections.get(i));
+    let Some(sec) = section.filter(|s| section_stamp(core, s) == stamp) else {
+        return GridPhotos { current: false, photos: Vec::new() };
+    };
+    let photos = if core.collapsed_folders.contains(&sec.folder_path) {
+        Vec::new()
+    } else {
+        sec.photo_indices
+            .iter()
+            .filter_map(|&i| core.photos.get(i))
+            .map(|p| GridPhoto {
+                index: p.global_index as i32,
+                name: QString::from(&*p.file_name),
+                path: QString::from(&*p.file_path),
+                thumb: QString::from(&*p.thumb_url),
+            })
+            .collect()
+    };
+    GridPhotos { current: true, photos }
+}
+
+/// Whether what the grid shows changed: each shown section's stamp (computed
+/// by the build) and where its photos start. Row boundaries are left out on
+/// purpose: they follow the column count.
 pub(crate) fn grid_signature(core: &AppCore) -> u64 {
     let mut hasher = DefaultHasher::new();
     for row in &core.rows {
-        match row {
-            ModelRow::Header { section_index } => {
-                0u8.hash(&mut hasher);
-                if let Some(sec) = core.sections.get(*section_index) {
-                    sec.heading.hash(&mut hasher);
-                    sec.folder_path.hash(&mut hasher);
-                    sec.photo_indices.len().hash(&mut hasher);
-                    sec.is_root.hash(&mut hasher);
-                    section_index.hash(&mut hasher);
-                    core.collapsed_folders.contains(&sec.folder_path).hash(&mut hasher);
-                    sec.is_loading.hash(&mut hasher);
-                    sec.is_flattened.hash(&mut hasher);
-                    for c in &sec.child_dirs {
-                        c.name.hash(&mut hasher);
-                        c.path.hash(&mut hasher);
-                    }
-                }
-            }
-            // Row boundaries are left out on purpose: they follow the column count
-            ModelRow::Photos { photo_indices, .. } => {
-                for &i in photo_indices {
-                    if let Some(p) = core.photos.get(i) {
-                        p.global_index.hash(&mut hasher);
-                        p.file_path.hash(&mut hasher);
-                        p.thumb_url.hash(&mut hasher);
-                    }
-                }
+        if let ModelRow::Header { section_index } = row {
+            if let Some(sec) = core.sections.get(*section_index) {
+                section_index.hash(&mut hasher);
+                section_stamp(core, sec).hash(&mut hasher);
+                sec.photo_indices.first().hash(&mut hasher);
             }
         }
     }

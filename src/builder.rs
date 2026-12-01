@@ -6,11 +6,14 @@
 //! milliseconds and must not hold up the interface. User actions run the same
 //! code on the spot.
 
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::core::{percent_encode_path, CachedPhotos, ChildDirItem, FolderSection, PhotoEntry};
+use crate::core::{group_rows, percent_encode_path, CachedPhotos, ChildDirItem, FolderSection, PhotoEntry, RowGrouping};
 use crate::model::{join, Aggregate, AGGREGATE_PATH};
 use crate::scan::Listing;
 
@@ -52,6 +55,9 @@ pub struct Builder {
     pub listing_epoch: u64,
     pub state: Arc<Mutex<BuildState>>,
     pub dirty: Dirty,
+    /// What the rows are grouped for: they are ready when these still hold
+    pub columns: usize,
+    pub collapsed: HashSet<String>,
 }
 
 /// What a build produced
@@ -62,6 +68,32 @@ pub struct Built {
     pub photos: Vec<PhotoEntry>,
     /// Folders met that are not listed yet
     pub wanted: Vec<String>,
+    /// The rows, for `columns` and `collapsed`
+    pub rows: RowGrouping,
+    pub columns: usize,
+    pub collapsed: HashSet<String>,
+    /// Each photo's index by path, to carry selection over
+    pub index_of: HashMap<Arc<str>, usize>,
+}
+
+/// Ids of built photo entries, unique for the life of the process
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+/// A section's stamp: everything the grid shows of it but its position
+fn stamp(section: &FolderSection, entry_ids: &[u64]) -> u64 {
+    let mut h = DefaultHasher::new();
+    section.heading.hash(&mut h);
+    section.folder_path.hash(&mut h);
+    section.is_root.hash(&mut h);
+    section.is_flattened.hash(&mut h);
+    section.is_loading.hash(&mut h);
+    section.photo_indices.len().hash(&mut h);
+    entry_ids.hash(&mut h);
+    for child in &section.child_dirs {
+        child.path.hash(&mut h);
+        child.loading.hash(&mut h);
+    }
+    h.finish()
 }
 
 /// The working part of a build: the snapshot, the state and the output
@@ -72,6 +104,8 @@ struct Run<'a> {
     photos: Vec<PhotoEntry>,
     wanted: Vec<String>,
     query: String,
+    /// The ids of the photo entries gathered for the section being built
+    gathered: Vec<u64>,
 }
 
 impl Builder {
@@ -110,6 +144,7 @@ impl Builder {
             photos: Vec::new(),
             wanted: Vec::new(),
             query: o.search_query.trim().to_lowercase(),
+            gathered: Vec::new(),
         };
         match &o.aggregate {
             Some(spec) => run.build_aggregate(spec),
@@ -121,7 +156,7 @@ impl Builder {
             let root = o.root_path.clone();
             let listing = self.listings.get(root.as_str()).cloned().unwrap_or_default();
             let child_dirs = run.child_dirs(&root, &listing);
-            run.sections.push(FolderSection {
+            let mut section = FolderSection {
                 heading: ".:".to_string(),
                 is_root: true,
                 is_flattened: false,
@@ -129,14 +164,23 @@ impl Builder {
                 photo_indices: Vec::new(),
                 child_dirs,
                 folder_path: root,
-            });
+                stamp: 0,
+            };
+            section.stamp = stamp(&section, &[]);
+            run.sections.push(section);
         }
+        let rows = group_rows(&run.sections, run.photos.len(), self.columns, &self.collapsed);
+        let index_of = run.photos.iter().map(|p| (Arc::clone(&p.file_path), p.global_index)).collect();
         Built {
             options: self.options.clone(),
             listing_epoch: self.listing_epoch,
             sections: run.sections,
             photos: run.photos,
             wanted: run.wanted,
+            rows,
+            columns: self.columns,
+            collapsed: self.collapsed.clone(),
+            index_of,
         }
     }
 }
@@ -193,6 +237,7 @@ impl Run<'_> {
     fn dir_photos(&mut self, dir: &str, base: &str, listing: &Arc<Listing>) -> Arc<Vec<PhotoEntry>> {
         if let Some(cached) = self.state.photo_cache.get(dir) {
             if Arc::ptr_eq(&cached.listing, listing) && cached.base == base {
+                self.gathered.push(cached.id);
                 return Arc::clone(&cached.entries);
             }
         }
@@ -210,10 +255,12 @@ impl Run<'_> {
             })
             .collect();
         let entries = Arc::new(entries);
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         self.state.photo_cache.insert(
             dir.to_string(),
-            CachedPhotos { listing: Arc::clone(listing), base: base.to_string(), entries: Arc::clone(&entries) },
+            CachedPhotos { listing: Arc::clone(listing), base: base.to_string(), entries: Arc::clone(&entries), id },
         );
+        self.gathered.push(id);
         entries
     }
 
@@ -254,6 +301,7 @@ impl Run<'_> {
             .map(|name| ChildDirItem {
                 name: name.clone(),
                 path: join(dir, name),
+                loading: false,
             })
             .collect()
     }
@@ -275,7 +323,9 @@ impl Run<'_> {
         let child_dirs = listing.as_ref().map(|l| self.child_dirs(dir, l)).unwrap_or_default();
 
         let mut photos = Vec::new();
+        self.gathered.clear();
         let loading = !listed || self.gather(dir, dir, flattened, &mut HashSet::new(), &mut photos);
+        let gathered = std::mem::take(&mut self.gathered);
 
         // Folders without images stay out of the way, and so do folders still being
         // listed until they turn out to hold images: in a tree like the home folder
@@ -284,7 +334,7 @@ impl Run<'_> {
         let include = !photos.is_empty() || (loading && is_root) || flattened || show_empty || (!recursive && is_root);
         if include {
             let rel = self.rel_path(dir);
-            self.sections.push(FolderSection {
+            let section = FolderSection {
                 heading: format!("{rel}:"),
                 folder_path: dir.to_string(),
                 is_root,
@@ -292,13 +342,30 @@ impl Run<'_> {
                 is_loading: loading,
                 photo_indices: photos,
                 child_dirs: if flattened { Vec::new() } else { child_dirs.clone() },
-            });
+                stamp: 0,
+            };
+            self.sections.push(section);
         }
+        let shown = include.then(|| self.sections.len() - 1);
         let mut subtree_loading = loading;
+        let mut children_loading = Vec::with_capacity(child_dirs.len());
         if recursive && !flattened {
-            for child in child_dirs {
-                subtree_loading |= self.build_sections(&child.path).1;
+            for child in &child_dirs {
+                let (produced, below_loading) = self.build_sections(&child.path);
+                subtree_loading |= below_loading;
+                // A chip waits on a subfolder that is undetermined: still being read,
+                // and no images found in it so far
+                children_loading.push(below_loading && !produced);
             }
+        } else {
+            children_loading = child_dirs.iter().map(|c| !self.b.listings.contains_key(c.path.as_str())).collect();
+        }
+        if let Some(i) = shown {
+            let section = &mut self.sections[i];
+            for (child, loading) in section.child_dirs.iter_mut().zip(&children_loading) {
+                child.loading = *loading;
+            }
+            section.stamp = stamp(section, &gathered);
         }
         let produced = self.sections.len() > before;
         if !produced && !subtree_loading {
@@ -336,7 +403,7 @@ impl Run<'_> {
         if !spec.photos.is_empty() {
             parts.push(format!("{} picked image(s)", spec.photos.len()));
         }
-        self.sections.push(FolderSection {
+        let mut section = FolderSection {
             heading: format!("Aggregate: {}", parts.join(" + ")),
             folder_path: AGGREGATE_PATH.to_string(),
             is_root: true,
@@ -344,6 +411,17 @@ impl Run<'_> {
             is_loading: loading,
             photo_indices: photos,
             child_dirs: Vec::new(),
-        });
+            stamp: 0,
+        };
+        // Picked photos are not cached entries: their names make the stamp
+        let mut ids = std::mem::take(&mut self.gathered);
+        for &i in &section.photo_indices {
+            let mut h = DefaultHasher::new();
+            self.photos[i].file_path.hash(&mut h);
+            self.photos[i].thumb_url.hash(&mut h);
+            ids.push(h.finish());
+        }
+        section.stamp = stamp(&section, &ids);
+        self.sections.push(section);
     }
 }

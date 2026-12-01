@@ -1,7 +1,7 @@
 //! Builds the overview's sections from directory listings, and keeps selection,
 //! cursor and history attached to the same files while listings arrive.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -225,6 +225,8 @@ impl AppCore {
             listing_epoch: self.listing_epoch,
             state: Arc::clone(&self.build_state),
             dirty: Arc::clone(&self.dirty),
+            columns: self.columns,
+            collapsed: self.collapsed_folders.clone(),
         }
     }
 
@@ -282,29 +284,36 @@ impl AppCore {
 
     /// Puts a build's sections and photos in place, keeping cursor, selection and
     /// history on the same files, and asks for the folders it found unlisted.
+    /// Puts a build on screen. Everything in proportion to the number of photos
+    /// (rows, the index by path) was done by the build, and freeing the old model
+    /// is left to another thread: this costs about the size of the selection.
     pub fn apply_built(&mut self, built: Built) {
-        let old_paths: Vec<Arc<str>> = self.photos.iter().map(|p| Arc::clone(&p.file_path)).collect();
         let cursor = self.place_of(self.cursor);
         let anchor = self.place_of(self.selection_anchor);
         let current = self.current_photo().map(|p| p.file_path.clone());
 
         self.applied_epoch = built.listing_epoch;
-        self.sections = built.sections;
-        self.photos = built.photos;
-        for dir in &built.wanted {
-            self.want(dir);
+        let old_sections = std::mem::replace(&mut self.sections, built.sections);
+        let old_photos = std::mem::replace(&mut self.photos, built.photos);
+        let wanted = built.wanted;
+        self.want_many(wanted);
+        if built.columns == self.columns && built.collapsed == self.collapsed_folders {
+            let old_rows = (
+                std::mem::take(&mut self.rows),
+                std::mem::take(&mut self.photo_positions),
+                std::mem::take(&mut self.section_header_rows),
+            );
+            self.set_rows(built.rows);
+            self.intake.discard(old_rows, self.blocking);
+        } else {
+            self.rebuild_rows();
         }
-        self.rebuild_rows();
 
-        let index_of: HashMap<&str, usize> = self
-            .photos
-            .iter()
-            .map(|p| (&*p.file_path, p.global_index))
-            .collect();
+        let index_of = built.index_of;
         let remap = |set: &HashSet<usize>| -> HashSet<usize> {
             set.iter()
-                .filter_map(|&i| old_paths.get(i))
-                .filter_map(|p| index_of.get(&**p).copied())
+                .filter_map(|&i| old_photos.get(i))
+                .filter_map(|p| index_of.get(&p.file_path).copied())
                 .collect()
         };
         self.selected_photos = remap(&self.selected_photos);
@@ -316,9 +325,9 @@ impl AppCore {
         }
         self.shift_base = None;
         self.current_index = current
-            .and_then(|p| index_of.get(&*p).copied())
+            .and_then(|p| index_of.get(&p).copied())
             .map_or(-1, |i| i as i32);
-        drop(index_of);
+        self.intake.discard((old_sections, old_photos, index_of), self.blocking);
 
         self.cursor = cursor
             .and_then(|p| self.target_of(&p))
