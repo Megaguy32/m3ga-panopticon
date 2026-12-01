@@ -2158,67 +2158,6 @@ impl AppCore {
         }
     }
 
-    /// Execute safe copy or move of `src_paths` into `dest_dir`, avoiding overwrites with ` (1)` suffixes.
-    pub fn paste_into_dir(
-        &mut self,
-        src_paths: &[String],
-        dest_dir: &str,
-        is_cut: bool,
-    ) -> Result<usize, String> {
-        let dest_root = Path::new(dest_dir);
-        if !dest_root.is_dir() {
-            return Err(format!("Destination is not a directory: {dest_dir}"));
-        }
-        let canon_dest = fs::canonicalize(dest_root).unwrap_or_else(|_| dest_root.to_path_buf());
-        let mut count = 0usize;
-
-        for src_str in src_paths {
-            let src = Path::new(src_str);
-            if !src.exists() {
-                continue;
-            }
-            let Some(file_name) = src.file_name() else {
-                continue;
-            };
-            let canon_src = fs::canonicalize(src).unwrap_or_else(|_| src.to_path_buf());
-
-            // Prevent pasting a directory into itself or its own descendant
-            if canon_src.is_dir() && canon_dest.starts_with(&canon_src) {
-                return Err(format!(
-                    "Cannot paste folder '{}' inside itself",
-                    file_name.to_string_lossy()
-                ));
-            }
-
-            // If cutting into the exact same parent directory, skip no-op
-            if is_cut && canon_src.parent() == Some(canon_dest.as_path()) {
-                continue;
-            }
-
-            let target_path = unique_dest_path(&canon_dest, file_name);
-            if is_cut {
-                if fs::rename(&canon_src, &target_path).is_err() {
-                    copy_path_recursive(&canon_src, &target_path)?;
-                    if canon_src.is_dir() {
-                        fs::remove_dir_all(&canon_src)
-                            .map_err(|e| format!("Failed removing source dir: {e}"))?;
-                    } else {
-                        fs::remove_file(&canon_src)
-                            .map_err(|e| format!("Failed removing source file: {e}"))?;
-                    }
-                }
-            } else {
-                copy_path_recursive(&canon_src, &target_path)?;
-            }
-            count += 1;
-        }
-
-        if count > 0 {
-            self.rescan_current_root();
-        }
-        Ok(count)
-    }
-
     // ── Directory Navigation (Alt+Up, Alt+Down, History) ─────────────────────
 
     /// Alt+Up in the main view: the parent of the prime folder becomes prime.
@@ -2365,47 +2304,6 @@ impl AppCore {
         } else {
             false
         }
-    }
-}
-
-fn unique_dest_path(dest_dir: &Path, file_name: &std::ffi::OsStr) -> PathBuf {
-    let direct = dest_dir.join(file_name);
-    if !direct.exists() {
-        return direct;
-    }
-    let name_path = Path::new(file_name);
-    let stem = name_path
-        .file_stem()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| file_name.to_string_lossy().to_string());
-    let ext = name_path
-        .extension()
-        .map(|e| format!(".{}", e.to_string_lossy()))
-        .unwrap_or_default();
-
-    for n in 1..10_000 {
-        let candidate = dest_dir.join(format!("{stem} ({n}){ext}"));
-        if !candidate.exists() {
-            return candidate;
-        }
-    }
-    direct
-}
-
-fn copy_path_recursive(src: &Path, dst: &Path) -> Result<(), String> {
-    if src.is_dir() {
-        fs::create_dir_all(dst).map_err(|e| format!("Failed creating dir: {e}"))?;
-        let entries = fs::read_dir(src).map_err(|e| format!("Failed reading dir: {e}"))?;
-        for entry in entries.flatten() {
-            let child_src = entry.path();
-            let child_dst = dst.join(entry.file_name());
-            copy_path_recursive(&child_src, &child_dst)?;
-        }
-        Ok(())
-    } else {
-        fs::copy(src, dst)
-            .map(|_| ())
-            .map_err(|e| format!("Failed copying '{}': {e}", src.display()))
     }
 }
 
@@ -2723,16 +2621,6 @@ mod tests {
         // Expand again
         assert!(core.toggle_collapse_selected_or_current());
         assert!(!core.is_folder_collapsed(&core.root_path));
-
-        // Paste file into ./sub_b safely (and verify collision suffix)
-        let src = vec![core.photos[0].file_path.clone()];
-        let dest_b = root.join("sub_b").to_string_lossy().to_string();
-        let pasted1 = core.paste_into_dir(&src, &dest_b, false).unwrap();
-        assert_eq!(pasted1, 1);
-        let pasted2 = core.paste_into_dir(&src, &dest_b, false).unwrap();
-        assert_eq!(pasted2, 1);
-        assert!(root.join("sub_b/r_1.png").exists());
-        assert!(root.join("sub_b/r_1 (1).png").exists());
 
         // The tree starts at the prime folder; entering below it only scrolls
         let root_s = core.root_path.clone();

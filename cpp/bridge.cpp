@@ -56,6 +56,7 @@
 #include <KIO/DeleteOrTrashJob>
 #include <KIO/DropJob>
 #include <KIO/FileUndoManager>
+#include <KIO/CopyJob>
 #include <KIO/JobUiDelegateFactory>
 #include <KIO/OpenFileManagerWindowJob>
 #include <KIO/RenameFileDialog>
@@ -151,17 +152,6 @@ void rust_core_set_tree_top_is_fs_root(AppCore *core, bool pinned);
 
 void rust_core_collect_selected_paths(const AppCore *core, WriteStrFn cb, void *ctx);
 void rust_core_collect_paste_candidates(const AppCore *core, WriteStrFn cb, void *ctx);
-int32_t rust_core_paste_into_dir(
-    AppCore *core,
-    const uint8_t *const *src_ptrs,
-    const size_t *src_lens,
-    size_t src_count,
-    const uint8_t *dest_ptr,
-    size_t dest_len,
-    bool is_cut,
-    WriteStrFn cb,
-    void *err_ctx
-);
 
 bool rust_core_select_photo(AppCore *core, int32_t idx);
 bool rust_core_click_photo(AppCore *core, int32_t idx, int32_t mode);
@@ -2572,6 +2562,9 @@ void BridgeController::pasteFilesIntoAll(const QStringList &destDirs) {
     executePasteToTargets(srcPaths, destDirs, false);
 }
 
+// Copies or moves through KIO, as Dolphin does: KDE's conflict dialog (rename,
+// overwrite, skip), progress in Plasma's job tracker, Undo, and remote places.
+// The folder watcher shows the result as the files arrive.
 void BridgeController::executePasteToTargets(
     const QStringList &srcPaths,
     const QStringList &destDirs,
@@ -2580,72 +2573,46 @@ void BridgeController::executePasteToTargets(
     if (srcPaths.isEmpty() || destDirs.isEmpty()) {
         return;
     }
-
-    std::vector<QByteArray> srcUtf8;
-    std::vector<const uint8_t *> srcPtrs;
-    std::vector<size_t> srcLens;
-    srcUtf8.reserve(static_cast<size_t>(srcPaths.size()));
-    srcPtrs.reserve(static_cast<size_t>(srcPaths.size()));
-    srcLens.reserve(static_cast<size_t>(srcPaths.size()));
-    for (const QString &s : srcPaths) {
-        srcUtf8.push_back(s.toUtf8());
-        srcPtrs.push_back(reinterpret_cast<const uint8_t *>(srcUtf8.back().constData()));
-        srcLens.push_back(static_cast<size_t>(srcUtf8.back().size()));
+    QList<QUrl> sources;
+    for (const QString &path : srcPaths) {
+        // Moving a file to the folder it is already in does nothing
+        if (!(isCut && destDirs.size() == 1 && QFileInfo(path).absolutePath() == QDir(destDirs.first()).absolutePath())) {
+            sources.append(QUrl::fromLocalFile(path));
+        }
     }
-
-    int totalPasted = 0;
-    QString lastErr;
-
+    if (sources.isEmpty()) {
+        return;
+    }
+    const QString destLabel = destDirs.size() == 1 ? QFileInfo(destDirs.first()).fileName()
+                                                   : QStringLiteral("%1 folders").arg(destDirs.size());
     for (const QString &dest : destDirs) {
-        const QByteArray destUtf8 = dest.toUtf8();
-        QString err;
-        const int32_t res = rust_core_paste_into_dir(
-            m_core,
-            srcPtrs.data(),
-            srcLens.data(),
-            srcPtrs.size(),
-            reinterpret_cast<const uint8_t *>(destUtf8.constData()),
-            static_cast<size_t>(destUtf8.size()),
-            isCut,
-            &write_qstring,
-            &err
-        );
-        if (res < 0) {
-            lastErr = err;
-        } else {
-            totalPasted += res;
-        }
-    }
-    syncSections();
-
-    if (m_clearThumbsFn && totalPasted > 0) {
-        m_clearThumbsFn();
-    }
-    if (isCut && totalPasted > 0) {
-        if (QClipboard *cb = QGuiApplication::clipboard()) {
-            cb->clear();
-        }
-        emit clipboardChanged();
-    }
-
-    emit statsChanged();
-    notifyTree();
-    syncCurrentPhotoCache(false);
-
-    if (!lastErr.isEmpty()) {
-        emit statusToastRequested(lastErr);
-    } else if (totalPasted > 0) {
-        const QString verb = isCut ? QStringLiteral("Moved") : QStringLiteral("Pasted");
-        const QString destLabel = (destDirs.size() == 1)
-            ? QFileInfo(destDirs.first()).fileName()
-            : QStringLiteral("%1 folders").arg(destDirs.size());
-        emit statusToastRequested(
-            QStringLiteral("%1 %2 item%3 into %4")
-                .arg(verb)
-                .arg(totalPasted)
-                .arg(totalPasted == 1 ? QString() : QStringLiteral("s"))
-                .arg(destLabel)
-        );
+        KIO::CopyJob *job = isCut ? KIO::move(sources, QUrl::fromLocalFile(dest))
+                                  : KIO::copy(sources, QUrl::fromLocalFile(dest));
+        KIO::FileUndoManager::self()->recordCopyJob(job);
+        job->setUiDelegate(KIO::createDefaultJobUiDelegate(KJobUiDelegate::AutoHandlingEnabled, nullptr));
+        connect(job, &KJob::result, this, [this, isCut, count = sources.size(), destLabel](KJob *finished) {
+            if (finished->error()) {
+                if (finished->error() != KJob::KilledJobError) {
+                    emit statusToastRequested(finished->errorString());
+                }
+                return;
+            }
+            if (m_clearThumbsFn) {
+                m_clearThumbsFn(); // overwritten files must be read again
+            }
+            if (isCut) {
+                if (QClipboard *cb = QGuiApplication::clipboard()) {
+                    cb->clear();
+                }
+                emit clipboardChanged();
+            }
+            emit pasteFinished();
+            emit statusToastRequested(QStringLiteral("%1 %2 item%3 into %4")
+                                          .arg(isCut ? QStringLiteral("Moved") : QStringLiteral("Pasted"))
+                                          .arg(count)
+                                          .arg(count == 1 ? QString() : QStringLiteral("s"))
+                                          .arg(destLabel));
+        });
     }
 }
 
@@ -3196,6 +3163,12 @@ int run_automated_self_test(QQuickWindow *win, BridgeController *ctrl) {
     ctrl->copySelectedFiles();
     const QString destSprites = root + QStringLiteral("/pixel-sprites");
     ctrl->pasteFilesInto(destSprites);
+    // The copy is a KIO job: wait for it
+    for (int i = 0; i < 100 && !QFileInfo::exists(destSprites + QStringLiteral("/root_01.png")); ++i) {
+        QEventLoop wait;
+        QTimer::singleShot(50, &wait, &QEventLoop::quit);
+        wait.exec();
+    }
     if (!QFileInfo::exists(destSprites + QStringLiteral("/root_01.png"))) {
         return fail("Paste into pixel-sprites did not copy root_01.png");
     }

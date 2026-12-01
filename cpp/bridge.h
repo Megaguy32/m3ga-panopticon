@@ -396,6 +396,8 @@ signals:
     void settingsChanged();
     void treeStateChanged();
     void clipboardChanged();
+    // A paste has finished copying or moving
+    void pasteFinished();
     void shortcutsChanged();
     void openShortcutsRequested();
     void pendingPathChanged();

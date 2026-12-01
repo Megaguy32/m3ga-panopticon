@@ -420,37 +420,6 @@ pub unsafe extern "C" fn rust_core_collect_paste_candidates(
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn rust_core_paste_into_dir(
-    core: *mut AppCore,
-    src_ptrs: *const *const u8,
-    src_lens: *const usize,
-    src_count: usize,
-    dest_ptr: *const u8,
-    dest_len: usize,
-    is_cut: bool,
-    cb: WriteStrFn,
-    err_ctx: *mut c_void,
-) -> i32 {
-    let mut srcs = Vec::with_capacity(src_count);
-    for i in 0..src_count {
-        let p = unsafe { *src_ptrs.add(i) };
-        let l = unsafe { *src_lens.add(i) };
-        let s = unsafe { slice_to_str(p, l) };
-        if !s.is_empty() {
-            srcs.push(s.to_string());
-        }
-    }
-    let dest = unsafe { slice_to_str(dest_ptr, dest_len) };
-    match unsafe { &mut *core }.paste_into_dir(&srcs, dest, is_cut) {
-        Ok(n) => n as i32,
-        Err(msg) => {
-            send_str(cb, err_ctx, &msg);
-            -1
-        }
-    }
-}
-
 // ── Mutating Navigation, Selection & Collapse Actions ────────────────────────
 
 #[no_mangle]
