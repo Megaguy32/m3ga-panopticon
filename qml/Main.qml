@@ -20,7 +20,7 @@ Kirigami.ApplicationWindow {
                          : "Fit " + viewerPage.effectivePercent + "%"
             return AppController.currentFileName + " [" + zLabel + "] — " + AppController.rootName
         }
-        return AppController.rootName + " (" + AppController.totalPhotos + " photos) — Photos Overview"
+        return AppController.rootName + " (" + AppController.totalPhotos + " photos) — M3ga Panopticon"
     }
 
     property bool editingPath: false

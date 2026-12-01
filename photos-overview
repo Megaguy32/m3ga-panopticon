@@ -1,8 +1,0 @@
-#!/usr/bin/env bash
-set -euo pipefail
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BIN="$SCRIPT_DIR/target/release/photos-overview"
-if [[ ! -x "$BIN" ]]; then
-    cargo build --release --manifest-path "$SCRIPT_DIR/Cargo.toml"
-fi
-exec "$BIN" "$@"

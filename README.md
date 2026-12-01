@@ -1,4 +1,6 @@
-# Photos Overview (Rust + Qt6 QML + KDE Kirigami)
+# M3ga Panopticon
+
+A recursive photo overview and pixel-exact viewer for KDE Plasma: every photo under a folder at once, `ls -R` style, built with Rust, Qt 6 QML and Kirigami.
 
 A fast, memory-safe Linux photo overview and pixel-exact image viewer written in **Rust** with **Qt6 QML (`QtQuick`)** and **KDE Frameworks 6 (`org.kde.kirigami`, `KIconThemes`, `KCoreAddons`, `org.kde.desktop`, and `kimageformats`)**.
 
@@ -49,16 +51,16 @@ A fast, memory-safe Linux photo overview and pixel-exact image viewer written in
 A KDE application built with CMake and Extra CMake Modules. The Rust core is a
 static library built through [CXX-Qt](https://github.com/KDAB/cxx-qt) (pinned to a
 development commit, see `Cargo.toml`); the QML is compiled into the
-`org.kde.photosoverview` module.
+`io.github.megaguy32.panopticon` module.
 
 ```bash
 # needs Rust, Qt 6, Extra CMake Modules and KDE Frameworks 6
 # (Kirigami, KIO, KXmlGui, KConfig, KCompletion, KCoreAddons, KIconThemes)
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
-./build/bin/photos-overview [PATH]
-./build/bin/photos-overview --zoom 200 /path/to/photos/sprite.png
-./build/bin/photos-overview --self-test   # end-to-end UI test
+./build/bin/m3ga-panopticon [PATH]
+./build/bin/m3ga-panopticon --zoom 200 /path/to/photos/sprite.png
+./build/bin/m3ga-panopticon --self-test   # end-to-end UI test
 cargo test --release                      # Rust core tests
 ```
 
@@ -77,7 +79,7 @@ cargo test --release                      # Rust core tests
   minimap as scene-graph geometry), `PhotoView` (the viewer's zoom, pan, checkerboard and
   pixel grid), `KineticScroller` and `Momentum` (touchpad momentum), `KeyboardNavigator`.
 - **QML** (`qml/`): declares the window, the card and header delegates, menus and
-  dialogs; compiled ahead of time into the `org.kde.photosoverview` module.
+  dialogs; compiled ahead of time into the `io.github.megaguy32.panopticon` module.
 
 ## Keyboard Shortcuts
 

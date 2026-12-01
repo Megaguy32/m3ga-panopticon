@@ -1,13 +1,13 @@
 [package]
-name = "photos_overview"
+name = "panopticon_core"
 version = "0.3.0"
 edition = "2021"
-description = "Recursive ls-R style Linux photo overview & pixel-exact viewer built in Rust with Qt6 QML & KDE Kirigami"
+description = "M3ga Panopticon: a recursive photo overview and pixel-exact viewer for KDE (Rust core)"
 
 # The Rust core is a static library linked into the KDE application that
 # CMake builds (see CMakeLists.txt); `cargo test` runs its unit tests.
 [lib]
-name = "photos_overview"
+name = "panopticon_core"
 path = "src/lib.rs"
 crate-type = ["staticlib", "rlib"]
 

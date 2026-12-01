@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(photos-overview VERSION 0.3.0 LANGUAGES CXX)
+project(m3ga-panopticon VERSION 0.3.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -28,23 +28,23 @@ if(NOT CxxQt_FOUND)
 endif()
 cxx_qt_import_crate(
     MANIFEST_PATH Cargo.toml
-    CRATES photos_overview
+    CRATES panopticon_core
     LOCKED
     QT_MODULES Qt::Core Qt::Gui Qt::Qml)
 
-add_executable(photos-overview
+add_executable(m3ga-panopticon
     cpp/main.cpp
     cpp/bridge.cpp cpp/bridge.h
     cpp/navigation.cpp cpp/navigation.h
     cpp/photogrid.cpp cpp/photogrid.h
     cpp/photoview.cpp cpp/photoview.h cpp/momentum.h
     cpp/kineticscroller.cpp cpp/kineticscroller.h)
-target_compile_definitions(photos-overview PRIVATE PHOTOS_OVERVIEW_VERSION="${PROJECT_VERSION}")
-target_include_directories(photos-overview PRIVATE cpp)
+target_compile_definitions(m3ga-panopticon PRIVATE PANOPTICON_VERSION="${PROJECT_VERSION}")
+target_include_directories(m3ga-panopticon PRIVATE cpp)
 
 # The QML, compiled ahead of time into a module together with the C++ items it uses
-ecm_add_qml_module(photos-overview URI org.kde.photosoverview)
-ecm_target_qml_sources(photos-overview SOURCES
+ecm_add_qml_module(m3ga-panopticon URI io.github.megaguy32.panopticon)
+ecm_target_qml_sources(m3ga-panopticon SOURCES
     qml/Main.qml
     qml/OverviewPage.qml
     qml/PhotoViewerPage.qml
@@ -55,11 +55,12 @@ ecm_target_qml_sources(photos-overview SOURCES
     qml/PaneHandle.qml
     qml/AppMenu.qml)
 
-target_link_libraries(photos-overview PRIVATE
-    photos_overview
+target_link_libraries(m3ga-panopticon PRIVATE
+    panopticon_core
     Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::QuickControls2
     KF6::ConfigCore KF6::ConfigGui KF6::CoreAddons KF6::IconThemes KF6::XmlGui
     KF6::KIOCore KF6::KIOGui KF6::KIOWidgets KF6::KIOFileWidgets
     KF6::Completion KF6::WidgetsAddons KF6::JobWidgets)
 
-install(TARGETS photos-overview ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
+install(TARGETS m3ga-panopticon ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
+install(FILES io.github.megaguy32.panopticon.desktop DESTINATION ${KDE_INSTALL_APPDIR})

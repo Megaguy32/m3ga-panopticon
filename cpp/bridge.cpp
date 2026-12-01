@@ -1,9 +1,9 @@
 #include "bridge.h"
 #include "navigation.h"
 #include "photogrid.h"
-#include "photos_overview/src/core_api.cxxqt.h"
-#include "photos_overview/src/tree_model.cxxqt.h"
-#include "photos_overview/src/scan_notifier.cxxqt.h"
+#include "panopticon_core/src/core_api.cxxqt.h"
+#include "panopticon_core/src/tree_model.cxxqt.h"
+#include "panopticon_core/src/scan_notifier.cxxqt.h"
 
 #include <algorithm>
 #include <atomic>
@@ -636,6 +636,27 @@ private:
 
 } // namespace
 
+// ── Settings ─────────────────────────────────────────────────────────────────
+
+// Preferences; KXmlGui keeps the shortcuts in ~/.config/m3ga-panopticonrc
+static QSettings appSettings() {
+    return QSettings(QStringLiteral("M3ga"), QStringLiteral("panopticon"));
+}
+
+// The app used to be called Photos Overview: its settings and shortcuts are
+// taken over once, the first time Panopticon starts
+static void adoptOldSettings() {
+    const QString config = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
+    const auto adopt = [](const QString &from, const QString &to) {
+        if (!QFileInfo::exists(to) && QFileInfo::exists(from)) {
+            QDir().mkpath(QFileInfo(to).absolutePath());
+            QFile::copy(from, to);
+        }
+    };
+    adopt(config + QStringLiteral("/KDE/photos-overview.conf"), config + QStringLiteral("/M3ga/panopticon.conf"));
+    adopt(config + QStringLiteral("/photos-overviewrc"), config + QStringLiteral("/m3ga-panopticonrc"));
+}
+
 // ── BridgeController Implementation ──────────────────────────────────────────
 
 QObject *BridgeController::treeModel() const {
@@ -662,7 +683,7 @@ BridgeController::BridgeController(
     s_instance = this;
     m_treeModel->setParent(this);
     // Load persisted user preferences from QSettings
-    QSettings settings(QStringLiteral("KDE"), QStringLiteral("photos-overview"));
+    QSettings settings = appSettings();
     const bool showBanner = settings.value(QStringLiteral("showClearSelectionBanner"), true).toBool();
     rcore::set_show_clear_banner_setting(*m_core, showBanner);
 
@@ -863,8 +884,8 @@ QStringList BridgeController::reservedAccelerators() const {
 // ── Configurable Keyboard Shortcuts ──────────────────────────────────────────
 
 void BridgeController::setupActions() {
-    m_actions = new KActionCollection(this, QStringLiteral("photos-overview"));
-    m_actions->setComponentDisplayName(QStringLiteral("Photos Overview"));
+    m_actions = new KActionCollection(this, QStringLiteral("m3ga-panopticon"));
+    m_actions->setComponentDisplayName(QStringLiteral("M3ga Panopticon"));
 
     auto add = [this](const char *name, const QString &text, const char *icon, int context,
                       const QList<QKeySequence> &keys, std::function<void()> fn) {
@@ -898,7 +919,7 @@ void BridgeController::setupActions() {
     });
     add("quit", QStringLiteral("Quit"), "application-exit", any,
         {K(Qt::CTRL | Qt::Key_Q), K(Qt::Key_Q)}, [] { QCoreApplication::quit(); });
-    add("settings", QStringLiteral("Configure Photos Overview…"), "configure", any,
+    add("settings", QStringLiteral("Configure Panopticon…"), "configure", any,
         {K(Qt::CTRL | Qt::Key_Comma)}, [this] { requestOpenSettings(); });
     add("configure_shortcuts", QStringLiteral("Configure Keyboard Shortcuts…"),
         "configure-shortcuts", any, {K(Qt::CTRL | Qt::ALT | Qt::Key_Comma)},
@@ -1223,7 +1244,7 @@ bool BridgeController::treeTopIsFsRoot() const {
 void BridgeController::toggleTreeTop() {
     const bool pinned = !treeTopIsFsRoot();
     rcore::set_tree_top_is_fs_root(*m_core, pinned);
-    QSettings settings(QStringLiteral("KDE"), QStringLiteral("photos-overview"));
+    QSettings settings = appSettings();
     settings.setValue(QStringLiteral("treeTopIsFsRoot"), pinned);
     notifyTree();
 }
@@ -1325,7 +1346,7 @@ void BridgeController::applyViewZoom(bool tree, double zoom) {
         return;
     }
     current = zoom;
-    QSettings settings(QStringLiteral("KDE"), QStringLiteral("photos-overview"));
+    QSettings settings = appSettings();
     settings.setValue(tree ? QStringLiteral("treeZoom") : QStringLiteral("overviewZoom"), zoom);
     if (!tree) {
         rcore::set_cell_size(*m_core, qRound(m_imageSize * m_overviewZoom), 0);
@@ -1804,12 +1825,12 @@ void BridgeController::focusMainView() {
 }
 
 double BridgeController::viewSetting(const QString &name, double fallback) const {
-    QSettings settings(QStringLiteral("KDE"), QStringLiteral("photos-overview"));
+    QSettings settings = appSettings();
     return settings.value(QStringLiteral("view/") + name, fallback).toDouble();
 }
 
 void BridgeController::saveViewSetting(const QString &name, double value) {
-    QSettings settings(QStringLiteral("KDE"), QStringLiteral("photos-overview"));
+    QSettings settings = appSettings();
     settings.setValue(QStringLiteral("view/") + name, value);
 }
 
@@ -1853,7 +1874,7 @@ void BridgeController::rememberLocation() {
     m_recent.removeAll(path);
     m_recent.prepend(path);
     m_recent = m_recent.mid(0, 20);
-    QSettings settings(QStringLiteral("KDE"), QStringLiteral("photos-overview"));
+    QSettings settings = appSettings();
     settings.setValue(QStringLiteral("recentLocations"), m_recent);
 }
 
@@ -1884,7 +1905,7 @@ void BridgeController::updateBandSelection(
 
 void BridgeController::toggleDragIncludesFolders() {
     m_dragIncludesFolders = !m_dragIncludesFolders;
-    QSettings settings(QStringLiteral("KDE"), QStringLiteral("photos-overview"));
+    QSettings settings = appSettings();
     settings.setValue(QStringLiteral("dragIncludesFolders"), m_dragIncludesFolders);
     emit settingsChanged();
 }
@@ -2018,7 +2039,7 @@ void BridgeController::dismissClearedBanner() {
 
 void BridgeController::setShowClearSelectionBanner(bool show) {
     rcore::set_show_clear_banner_setting(*m_core, show);
-    QSettings settings(QStringLiteral("KDE"), QStringLiteral("photos-overview"));
+    QSettings settings = appSettings();
     settings.setValue(QStringLiteral("showClearSelectionBanner"), show);
     emit settingsChanged();
     bumpSelectionAndMinimap();
@@ -3052,14 +3073,20 @@ extern "C" int cpp_run_kirigami_app(
     }
 
     KAboutData about(
-        QStringLiteral("photos-overview"),
-        QStringLiteral("Photos Overview"),
-        QStringLiteral(PHOTOS_OVERVIEW_VERSION),
+        QStringLiteral("m3ga-panopticon"),
+        QStringLiteral("M3ga Panopticon"),
+        QStringLiteral(PANOPTICON_VERSION),
         QStringLiteral("Recursive ls-R folder photo overview & pixel-exact viewer"),
         KAboutLicense::GPL_V3,
         QStringLiteral("Built with Rust, Qt6 QML & KDE Kirigami")
     );
+    about.setHomepage(QStringLiteral("https://github.com/Megaguy32/m3ga-panopticon"));
+    about.setBugAddress("https://github.com/Megaguy32/m3ga-panopticon/issues");
+    about.setDesktopFileName(QStringLiteral("io.github.megaguy32.panopticon"));
     KAboutData::setApplicationData(about);
+    if (!self_test_mode) {
+        adoptOldSettings();
+    }
     app.setWindowIcon(QIcon::fromTheme(QStringLiteral("folder-pictures")));
 
     const QList<QByteArray> fmts = QImageReader::supportedImageFormats();
@@ -3089,7 +3116,7 @@ extern "C" int cpp_run_kirigami_app(
     controller.setNavigator(&navigator);
     // The navigator needs the window, which only exists once the QML has loaded.
 
-    engine.loadFromModule("org.kde.photosoverview", "Main");
+    engine.loadFromModule("io.github.megaguy32.panopticon", "Main");
     if (engine.rootObjects().isEmpty()) {
         fprintf(stderr, "Error: Failed to load Kirigami Main.qml.\n");
         return 1;

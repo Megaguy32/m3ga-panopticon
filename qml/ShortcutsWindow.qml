@@ -9,7 +9,7 @@ import org.kde.kquickcontrols as KQuickControls
 // each command has switchable default shortcuts and any number of custom ones.
 Window {
     id: shortcutsWindow
-    title: "Keyboard Shortcuts — Photos Overview"
+    title: "Keyboard Shortcuts — M3ga Panopticon"
     width: Kirigami.Units.gridUnit * 34
     height: Kirigami.Units.gridUnit * 34
     minimumWidth: Kirigami.Units.gridUnit * 24

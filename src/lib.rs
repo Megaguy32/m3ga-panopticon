@@ -111,10 +111,10 @@ pub unsafe extern "C" fn rust_core_destroy(core_ptr: *mut c_void) {
 #[cfg(not(test))]
 fn print_help() {
     println!(
-        "photos-overview {} (Rust + Qt6 QML + KDE Kirigami)\n\
+        "M3ga Panopticon {} (Rust + Qt6 QML + KDE Kirigami)\n\
          Recursive ls-R style Linux photo overview & pixel-exact image viewer.\n\n\
          USAGE:\n\
-         \x20   photos-overview [OPTIONS] [PATH]\n\n\
+         \x20   m3ga-panopticon [OPTIONS] [PATH]\n\n\
          ARGS:\n\
          \x20   [PATH]                  Folder or image file to open (defaults to ~/Pictures or .)\n\n\
          OPTIONS:\n\
@@ -133,7 +133,7 @@ fn print_help() {
 /// `argv` must hold `argc` valid C strings, as passed to `main`.
 #[cfg(not(test))]
 #[no_mangle]
-pub unsafe extern "C" fn photos_overview_main(argc: c_int, argv: *const *const c_char) -> c_int {
+pub unsafe extern "C" fn panopticon_main(argc: c_int, argv: *const *const c_char) -> c_int {
     let raw_args: Vec<String> = (0..argc.max(0) as usize)
         .map(|i| unsafe { std::ffi::CStr::from_ptr(*argv.add(i)) }.to_string_lossy().into_owned())
         .collect();
@@ -146,7 +146,7 @@ pub unsafe extern "C" fn photos_overview_main(argc: c_int, argv: *const *const c
     let mut qt_passthrough: Vec<String> = vec![raw_args
         .first()
         .cloned()
-        .unwrap_or_else(|| "photos-overview".to_string())];
+        .unwrap_or_else(|| "m3ga-panopticon".to_string())];
 
     let mut i = 1;
     while i < raw_args.len() {

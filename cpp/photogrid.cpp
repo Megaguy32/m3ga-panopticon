@@ -13,7 +13,7 @@
 #include <cmath>
 
 #include "bridge.h"
-#include "photos_overview/src/core_api.cxxqt.h"
+#include "panopticon_core/src/core_api.cxxqt.h"
 
 namespace {
 

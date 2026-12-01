@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=M3ga Panopticon
+GenericName=Photo Overview
+Comment=See every photo under a folder at once, and inspect them pixel by pixel
+Exec=m3ga-panopticon %f
+Icon=folder-pictures
+Terminal=false
+Categories=Qt;KDE;Graphics;Viewer;Photography;
+Keywords=mega;m3ga;panopticon;photos;images;pictures;overview;viewer;gallery;pixel;
+MimeType=inode/directory;image/png;image/jpeg;image/gif;image/webp;image/bmp;image/tiff;image/avif;image/jxl;

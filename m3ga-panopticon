@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BIN="$SCRIPT_DIR/build/bin/m3ga-panopticon"
+if [[ ! -x "$BIN" ]]; then
+    cmake -S "$SCRIPT_DIR" -B "$SCRIPT_DIR/build" -G Ninja -DCMAKE_BUILD_TYPE=Release
+    cmake --build "$SCRIPT_DIR/build"
+fi
+exec "$BIN" "$@"

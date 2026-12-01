@@ -2323,7 +2323,7 @@ mod tests {
 
     #[test]
     fn test_select_all_band_and_parent_folder() {
-        let base = env::temp_dir().join(format!("photos_overview_band_test_{}", std::process::id()));
+        let base = env::temp_dir().join(format!("panopticon_band_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(base.join("sub")).unwrap();
         for name in ["a.png", "b.png", "c.png", "sub/d.png"] {
@@ -2442,7 +2442,7 @@ mod tests {
 
     #[test]
     fn test_async_flatten_nested_collapse_and_aggregate() {
-        let base = env::temp_dir().join(format!("photos_overview_async_test_{}", std::process::id()));
+        let base = env::temp_dir().join(format!("panopticon_async_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(base.join("a/deep")).unwrap();
         fs::create_dir_all(base.join("b")).unwrap();
@@ -2516,7 +2516,7 @@ mod tests {
 
     #[test]
     fn test_watching_snapshot_history_and_deletable_paths() {
-        let base = env::temp_dir().join(format!("photos_overview_watch_test_{}", std::process::id()));
+        let base = env::temp_dir().join(format!("panopticon_watch_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(base.join("sub")).unwrap();
         fs::write(base.join("a.png"), b"x").unwrap();
@@ -2558,7 +2558,7 @@ mod tests {
 
     #[test]
     fn test_selection_collapse_tree_and_paste() {
-        let base = env::temp_dir().join(format!("photos_overview_v2_test_{}", std::process::id()));
+        let base = env::temp_dir().join(format!("panopticon_v2_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let root = base.join("gallery");
         fs::create_dir_all(root.join("sub_a/nested")).unwrap();
