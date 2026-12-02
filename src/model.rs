@@ -297,6 +297,10 @@ impl AppCore {
         let old_photos = std::mem::replace(&mut self.photos, built.photos);
         let wanted = built.wanted;
         self.want_many(wanted);
+        if std::mem::take(&mut self.reverify) {
+            let shown: Vec<String> = self.sections.iter().map(|s| s.folder_path.clone()).collect();
+            self.want_many(shown);
+        }
         if built.columns == self.columns && built.collapsed == self.collapsed_folders {
             let old_rows = (
                 std::mem::take(&mut self.rows),

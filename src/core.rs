@@ -325,6 +325,9 @@ pub struct AppCore {
     pub listings: im::HashMap<Arc<str>, Arc<Listing>>,
     /// Listings have arrived that the model does not show yet
     pub refresh_pending: bool,
+    /// The first build after switching folders asks again for what it shows, since
+    /// listings kept from an earlier visit may have gone stale
+    pub reverify: bool,
     /// What builds carry over (empty subtrees, photo entries), shared with the
     /// worker threads that build, and the folders changed since the last build
     pub build_state: Arc<std::sync::Mutex<crate::builder::BuildState>>,
@@ -441,6 +444,7 @@ impl AppCore {
             intake: crate::intake::Intake::default(),
             listings: im::HashMap::new(),
             refresh_pending: false,
+            reverify: false,
             build_state: Arc::default(),
             dirty: Arc::default(),
             build_rx: None,
@@ -717,14 +721,47 @@ impl AppCore {
         self.collapse_return.clear();
         self.cursor = CursorTarget::None;
         self.current_index = -1;
-        self.initial = Some(InitialSelection {
-            file: select_file.map(str::to_string),
-            below: prefer_subpath.map(str::to_string),
-        });
+        if select_file.is_none() && prefer_subpath.is_none() {
+            // A new prime folder takes the prime focus itself, at once; nothing is
+            // picked out from what arrives later
+            self.initial = None;
+            self.cursor = CursorTarget::Folder(0);
+            self.selected_folders = HashSet::from([root.clone()]);
+            self.selection_anchor = self.cursor;
+        } else {
+            self.initial = Some(InitialSelection {
+                file: select_file.map(str::to_string),
+                below: prefer_subpath.map(str::to_string),
+            });
+        }
         self.invalidate_listings();
-        self.refresh_model();
+        if self.blocking || self.aggregate.is_some() {
+            self.refresh_model();
+        } else {
+            // The first frame is the prime folder and empty space. Whatever is known of
+            // the tree is built on a worker and arrives when ready, never before the frame.
+            self.show_placeholder();
+        }
         self.tree_expanded.insert(root.clone());
         self.reveal_in_tree(&root);
+    }
+
+    /// Just the prime folder's header, loading, and nothing else
+    fn show_placeholder(&mut self) {
+        self.sections = vec![FolderSection {
+            heading: ".:".to_string(),
+            folder_path: self.root_path.clone(),
+            is_root: true,
+            is_flattened: false,
+            is_loading: true,
+            photo_indices: Vec::new(),
+            child_dirs: Vec::new(),
+            stamp: 0,
+        }];
+        self.photos.clear();
+        self.rebuild_rows();
+        self.refresh_pending = true;
+        self.reverify = true;
     }
 
     /// Opens a flat view of the selected images and folders (or of whatever the
@@ -2517,7 +2554,8 @@ mod tests {
         assert!(core.sections[0].is_loading);
         wait(&mut core);
         assert_eq!(core.photos.len(), 5);
-        assert_eq!(core.cursor, CursorTarget::Photo(0));
+        // A new prime folder has the prime focus, whatever arrives
+        assert_eq!(core.cursor, CursorTarget::Folder(0));
         assert_eq!(core.total_selected_count(), 1);
 
         let root = core.root_path.clone();
@@ -2629,7 +2667,10 @@ mod tests {
         core.columns = 4;
         core.init_target(Some(root.to_str().unwrap()));
 
-        // Initial selection is Photo(0)
+        // A new prime folder has the prime focus; the first photo is one step in
+        assert_eq!(core.cursor, CursorTarget::Folder(0));
+        assert_eq!(core.total_selected_count(), 1);
+        core.select_photo(0);
         assert_eq!(core.cursor, CursorTarget::Photo(0));
         assert_eq!(core.total_selected_count(), 1);
 

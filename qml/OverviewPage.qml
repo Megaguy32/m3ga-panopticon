@@ -61,14 +61,16 @@ Item {
             property string folderPath
             property int directCount
             property bool isRoot
-            property var childDirs: []
+            property var chipNames: []
+            property var chipPaths: []
+            property var chipLoading: []
             property int sectionIndex
             property bool isCollapsed
             property bool isLoading
             property bool isFlattened
             property bool selected
             property bool current
-            readonly property bool hasChips: !isCollapsed && childDirs.length > 0
+            readonly property bool hasChips: !isCollapsed && chipNames.length > 0
 
             Rectangle {
                 id: sectionHeaderCard
@@ -98,168 +100,245 @@ Item {
                     onDoubleClicked: (mouse) => { if (mouse.button === Qt.LeftButton) grid.folderActivated(rowDelegate.folderPath) }
                 }
 
-                ColumnLayout {
+                // Plain Qt Quick items, no Layouts and no Controls: one of these is made for
+                // every folder, and these are the cheap ones. Everything is positioned by anchors.
+                readonly property real zoomed: grid.restTextZoom
+                readonly property int edge: Kirigami.Units.mediumSpacing
+
+                Item {
+                    id: topRow
                     anchors.left: parent.left
                     anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.leftMargin: Kirigami.Units.mediumSpacing
+                    anchors.top: parent.top
+                    anchors.leftMargin: sectionHeaderCard.edge
                     anchors.rightMargin: Kirigami.Units.largeSpacing
-                    spacing: Kirigami.Units.smallSpacing
+                    height: grid.restHeaderCardHeight
 
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: Kirigami.Units.smallSpacing
-
-                        // Collapse / expand (Alt+')
-                        QQC2.ToolButton {
-                            focusPolicy: Qt.NoFocus
-                            implicitWidth: Math.round(26 * grid.restTextZoom)
-                            implicitHeight: Math.round(26 * grid.restTextZoom)
-                            icon.width: Math.round(Kirigami.Units.iconSizes.small * grid.restTextZoom)
-                            icon.height: Math.round(Kirigami.Units.iconSizes.small * grid.restTextZoom)
-                            icon.name: rowDelegate.isCollapsed ? "go-next" : "go-down"
-                            QQC2.ToolTip.visible: hovered || visualFocus
-                            QQC2.ToolTip.text: overviewRoot.sc(rowDelegate.isCollapsed ? "Expand Folder" : "Collapse Folder",
-                                                               "collapse_folder")
+                    // Collapse / expand (Alt+')
+                    Item {
+                        id: collapseBtn
+                        readonly property bool navTarget: true
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.round(26 * sectionHeaderCard.zoomed)
+                        height: width
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: Kirigami.Units.cornerRadius
+                            visible: collapseMouse.containsMouse || KeyNav.focusItem === collapseBtn
+                            color: Qt.alpha(Kirigami.Theme.highlightColor, collapseMouse.pressed ? 0.28 : 0.14)
+                            border.width: KeyNav.focusItem === collapseBtn ? 2 : 0
+                            border.color: Kirigami.Theme.highlightColor
+                        }
+                        Kirigami.Icon {
+                            anchors.centerIn: parent
+                            width: Math.round(Kirigami.Units.iconSizes.small * sectionHeaderCard.zoomed)
+                            height: width
+                            source: rowDelegate.isCollapsed ? "go-next" : "go-down"
+                        }
+                        MouseArea {
+                            id: collapseMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
                             onClicked: grid.toggleCollapsed(rowDelegate.folderPath)
                         }
-
-                        // Gwenview-style + / − selection toggle; always occupies its slot
-                        Rectangle {
-                            id: folderSelectBtn
-                            Layout.preferredWidth: Math.round(22 * grid.restTextZoom)
-                            Layout.preferredHeight: Math.round(22 * grid.restTextZoom)
-                            radius: width / 2
-                            readonly property bool navTarget: true
-                            opacity: rowDelegate.selected || headerMouse.containsMouse || folderSelMouse.containsMouse
-                                     || KeyNav.focusItem === folderSelectBtn ? 1 : 0
-                            color: rowDelegate.selected ? Kirigami.Theme.highlightColor
-                                                        : Qt.alpha(Kirigami.Theme.backgroundColor, 0.85)
-                            border.width: 1
-                            border.color: rowDelegate.selected ? Kirigami.Theme.highlightColor
-                                                               : Qt.alpha(Kirigami.Theme.textColor, 0.4)
-
-                            QQC2.Label {
-                                anchors.centerIn: parent
-                                text: rowDelegate.selected ? "−" : "+"
-                                color: rowDelegate.selected ? Kirigami.Theme.highlightedTextColor : Kirigami.Theme.textColor
-                                font.bold: true
-                                font.pixelSize: Math.round(13 * grid.restTextZoom)
-                            }
-
-                            MouseArea {
-                                id: folderSelMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: grid.toggleFolderSelected(rowDelegate.folderPath)
+                        Loader {
+                            active: collapseMouse.containsMouse
+                            sourceComponent: QQC2.ToolTip {
+                                visible: true
+                                delay: Kirigami.Units.toolTipDelay
+                                text: overviewRoot.sc(rowDelegate.isCollapsed ? "Expand Folder" : "Collapse Folder",
+                                                      "collapse_folder")
                             }
                         }
+                    }
+
+                    // Gwenview-style + / − selection toggle; always occupies its slot
+                    Rectangle {
+                        id: folderSelectBtn
+                        readonly property bool navTarget: true
+                        anchors.left: collapseBtn.right
+                        anchors.leftMargin: Kirigami.Units.smallSpacing
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.round(22 * sectionHeaderCard.zoomed)
+                        height: width
+                        radius: width / 2
+                        opacity: rowDelegate.selected || headerMouse.containsMouse || folderSelMouse.containsMouse
+                                 || KeyNav.focusItem === folderSelectBtn ? 1 : 0
+                        color: rowDelegate.selected ? Kirigami.Theme.highlightColor
+                                                    : Qt.alpha(Kirigami.Theme.backgroundColor, 0.85)
+                        border.width: 1
+                        border.color: rowDelegate.selected ? Kirigami.Theme.highlightColor
+                                                           : Qt.alpha(Kirigami.Theme.textColor, 0.4)
+                        Text {
+                            anchors.centerIn: parent
+                            text: rowDelegate.selected ? "−" : "+"
+                            color: rowDelegate.selected ? Kirigami.Theme.highlightedTextColor : Kirigami.Theme.textColor
+                            font.bold: true
+                            font.pixelSize: Math.round(13 * sectionHeaderCard.zoomed)
+                        }
+                        MouseArea {
+                            id: folderSelMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: grid.toggleFolderSelected(rowDelegate.folderPath)
+                        }
+                    }
+
+                    Kirigami.Icon {
+                        id: folderIcon
+                        anchors.left: folderSelectBtn.right
+                        anchors.leftMargin: Kirigami.Units.smallSpacing
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.round(Kirigami.Units.iconSizes.smallMedium * sectionHeaderCard.zoomed)
+                        height: width
+                        source: rowDelegate.isRoot ? "folder-pictures" : "folder"
+                    }
+
+                    // How many photos, whether it is loading, flattened or collapsed
+                    Rectangle {
+                        id: badge
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        radius: height * 0.5
+                        color: rowDelegate.isCollapsed ? Qt.alpha(Kirigami.Theme.neutralTextColor, 0.22)
+                                                       : Qt.alpha(Kirigami.Theme.highlightColor, 0.16)
+                        border.width: 1
+                        border.color: rowDelegate.isCollapsed ? Qt.alpha(Kirigami.Theme.neutralTextColor, 0.45)
+                                                              : Qt.alpha(Kirigami.Theme.highlightColor, 0.35)
+                        implicitWidth: badgeLabel.implicitWidth + Kirigami.Units.largeSpacing * 1.3
+                        implicitHeight: badgeLabel.implicitHeight + Kirigami.Units.smallSpacing
+                        width: implicitWidth
+                        height: implicitHeight
+                        Text {
+                            id: badgeLabel
+                            anchors.centerIn: parent
+                            text: (rowDelegate.directCount === 1 ? "1 photo" : rowDelegate.directCount + " photos")
+                                  + (rowDelegate.isLoading ? " • loading" : "")
+                                  + (rowDelegate.isFlattened && rowDelegate.folderPath !== "aggregate:" ? " • flattened" : "")
+                                  + (rowDelegate.isCollapsed ? " • collapsed" : "")
+                            color: Kirigami.Theme.textColor
+                            font.pointSize: Kirigami.Theme.smallFont.pointSize * sectionHeaderCard.zoomed
+                        }
+                    }
+
+                    Text {
+                        id: rootPathLabel
+                        visible: rowDelegate.isRoot && rowDelegate.folderPath !== "aggregate:"
+                        anchors.right: badge.left
+                        anchors.rightMargin: Kirigami.Units.smallSpacing
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.min(implicitWidth, Math.max(120, rowDelegate.width * 0.4))
+                        text: AppController.rootPath
+                        color: Kirigami.Theme.disabledTextColor
+                        elide: Text.ElideLeft
+                        font.pointSize: Kirigami.Theme.defaultFont.pointSize * sectionHeaderCard.zoomed
+                    }
+
+                    Text {
+                        anchors.left: folderIcon.right
+                        anchors.leftMargin: Kirigami.Units.smallSpacing
+                        anchors.right: rootPathLabel.visible ? rootPathLabel.left : badge.left
+                        anchors.rightMargin: Kirigami.Units.smallSpacing
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: rowDelegate.heading
+                        color: rowDelegate.isRoot ? Kirigami.Theme.textColor : Kirigami.Theme.highlightColor
+                        elide: Text.ElideMiddle
+                        font.family: "monospace"
+                        font.bold: true
+                        font.pointSize: Kirigami.Theme.defaultFont.pointSize * 1.15 * sectionHeaderCard.zoomed
+                    }
+                }
+
+                Rectangle {
+                    visible: rowDelegate.hasChips
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: topRow.bottom
+                    anchors.leftMargin: sectionHeaderCard.edge
+                    anchors.rightMargin: Kirigami.Units.largeSpacing
+                    height: 1
+                    color: Qt.alpha(Kirigami.Theme.textColor, 0.15)
+                }
+
+                // One scrollable line keeps every header's height exact
+                ListView {
+                    id: chipList
+                    objectName: "chipList"
+                    visible: rowDelegate.hasChips
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: topRow.bottom
+                    anchors.topMargin: 2
+                    anchors.leftMargin: sectionHeaderCard.edge
+                    anchors.rightMargin: Kirigami.Units.largeSpacing
+                    height: Math.round(Kirigami.Units.gridUnit * 1.6 * grid.restZoom)
+                    orientation: ListView.Horizontal
+                    spacing: Kirigami.Units.smallSpacing
+                    boundsBehavior: Flickable.StopAtBounds
+                    clip: true
+                    model: rowDelegate.hasChips ? rowDelegate.chipNames : []
+
+                    delegate: Rectangle {
+                        id: chip
+                        required property int index
+                        required property string modelData
+                        // Undetermined: still being read, no images found in it yet
+                        readonly property bool waiting: rowDelegate.chipLoading[index] === true
+                        readonly property real size: Math.round(Kirigami.Units.gridUnit * 1.6 * grid.restZoom) - 2
+                        anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+                        height: size
+                        width: chipIcon.width + chipText.implicitWidth + Kirigami.Units.smallSpacing * 4
+                        radius: Kirigami.Units.cornerRadius
+                        opacity: waiting ? 0.7 : 1
+                        color: chipMouse.pressed ? Qt.alpha(Kirigami.Theme.highlightColor, 0.25)
+                                                 : (chipMouse.containsMouse ? Qt.alpha(Kirigami.Theme.highlightColor, 0.12)
+                                                                            : Kirigami.Theme.backgroundColor)
+                        border.width: 1
+                        border.color: Qt.alpha(Kirigami.Theme.textColor, chipMouse.containsMouse ? 0.4 : 0.22)
 
                         Kirigami.Icon {
-                            source: rowDelegate.isRoot ? "folder-pictures" : "folder"
-                            Layout.preferredWidth: Math.round(Kirigami.Units.iconSizes.smallMedium * grid.restTextZoom)
-                            Layout.preferredHeight: Math.round(Kirigami.Units.iconSizes.smallMedium * grid.restTextZoom)
+                            id: chipIcon
+                            anchors.left: parent.left
+                            anchors.leftMargin: Kirigami.Units.smallSpacing * 1.5
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Math.round(chip.size * 0.62)
+                            height: width
+                            source: "folder"
                         }
-
-                        Kirigami.Heading {
-                            level: 3
-                            text: rowDelegate.heading
-                            font.family: "monospace"
-                            font.bold: true
-                            font.pointSize: Kirigami.Theme.defaultFont.pointSize * 1.15 * grid.restTextZoom
-                            color: rowDelegate.isRoot ? Kirigami.Theme.textColor : Kirigami.Theme.highlightColor
-                            elide: Text.ElideMiddle
-                            Layout.fillWidth: true
-                        }
-
-                        QQC2.Label {
-                            visible: rowDelegate.isRoot && rowDelegate.folderPath !== "aggregate:"
-                            text: AppController.rootPath
+                        Text {
+                            id: chipText
+                            anchors.left: chipIcon.right
+                            anchors.leftMargin: Kirigami.Units.smallSpacing
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: chip.modelData + "/"
+                            color: Kirigami.Theme.textColor
                             font.pointSize: Kirigami.Theme.defaultFont.pointSize * grid.restTextZoom
-                            color: Kirigami.Theme.disabledTextColor
-                            elide: Text.ElideLeft
-                            Layout.maximumWidth: Math.max(120, rowDelegate.width * 0.4)
                         }
-
-                        Rectangle {
-                            radius: height * 0.5
-                            color: rowDelegate.isCollapsed ? Qt.alpha(Kirigami.Theme.neutralTextColor, 0.22)
-                                                           : Qt.alpha(Kirigami.Theme.highlightColor, 0.16)
-                            border.width: 1
-                            border.color: rowDelegate.isCollapsed ? Qt.alpha(Kirigami.Theme.neutralTextColor, 0.45)
-                                                                  : Qt.alpha(Kirigami.Theme.highlightColor, 0.35)
-                            implicitWidth: badgeLabel.implicitWidth + Kirigami.Units.largeSpacing * 1.3
-                            implicitHeight: badgeLabel.implicitHeight + Kirigami.Units.smallSpacing
-
-                            QQC2.Label {
-                                id: badgeLabel
-                                anchors.centerIn: parent
-                                text: (rowDelegate.directCount === 1 ? "1 photo" : rowDelegate.directCount + " photos")
-                                      + (rowDelegate.isLoading ? " • loading" : "")
-                                      + (rowDelegate.isFlattened && rowDelegate.folderPath !== "aggregate:" ? " • flattened" : "")
-                                      + (rowDelegate.isCollapsed ? " • collapsed" : "")
-                                font.pointSize: Kirigami.Theme.smallFont.pointSize * grid.restTextZoom
-                            }
+                        MouseArea {
+                            id: chipMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: grid.openFolder(rowDelegate.chipPaths[chip.index])
                         }
-                    }
-
-                    Kirigami.Separator {
-                        visible: rowDelegate.hasChips
-                        Layout.fillWidth: true
-                    }
-
-                    // One scrollable line keeps every header's height exact
-                    ListView {
-                        id: chipList
-                        objectName: "chipList"
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: Math.round(Kirigami.Units.gridUnit * 1.6 * grid.restZoom)
-                        visible: rowDelegate.hasChips
-                        orientation: ListView.Horizontal
-                        spacing: Kirigami.Units.smallSpacing
-                        boundsBehavior: Flickable.StopAtBounds
-                        clip: true
-                        model: rowDelegate.hasChips ? rowDelegate.childDirs : []
-
-                        delegate: Kirigami.Chip {
-                            id: chip
-                            required property var modelData
-                            // Undetermined: still being read, no images found in it yet
-                            readonly property bool waiting: modelData.loading === true
-                            anchors.verticalCenter: parent ? parent.verticalCenter : undefined
-                            closable: false
-                            checkable: false
-                            focusPolicy: Qt.NoFocus
-                            icon.name: "folder"
-                            text: modelData.name + "/"
-                            height: Math.round(Kirigami.Units.gridUnit * 1.6 * grid.restZoom) - 2
-                            font.pointSize: Kirigami.Theme.defaultFont.pointSize * grid.restTextZoom
-                            opacity: waiting ? 0.7 : 1
-                            onClicked: grid.openFolder(modelData.path)
-
-                            // Only for folders that take a while: a quick one never flashes it
-                            Timer {
-                                id: slowTimer
-                                interval: 200
-                                running: chip.waiting
-                                onTriggered: spinner.shown = true
-                            }
-                            onWaitingChanged: if (!waiting) spinner.shown = false
-                            ListView.onPooled: { slowTimer.stop(); spinner.shown = false }
-
-                            QQC2.BusyIndicator {
-                                id: spinner
+                        // Only for folders that take a while: a quick one never flashes it, and
+                        // every chip that is not waiting carries no timer or indicator at all
+                        Loader {
+                            active: chip.waiting
+                            anchors.fill: chipIcon
+                            sourceComponent: Item {
                                 property bool shown: false
-                                anchors.verticalCenter: parent.verticalCenter
-                                anchors.left: parent.left
-                                anchors.leftMargin: Math.round(chip.height * 0.12)
-                                width: Math.round(chip.height * 0.62)
-                                height: width
-                                running: shown
-                                visible: opacity > 0
-                                opacity: shown ? 1 : 0
-                                Behavior on opacity { OpacityAnimator { duration: Kirigami.Units.shortDuration } }
+                                Timer { interval: 200; running: true; onTriggered: parent.shown = true }
+                                QQC2.BusyIndicator {
+                                    anchors.fill: parent
+                                    running: parent.shown
+                                    visible: opacity > 0
+                                    opacity: parent.shown ? 1 : 0
+                                    Behavior on opacity { OpacityAnimator { duration: Kirigami.Units.shortDuration } }
+                                }
                             }
                         }
                     }
@@ -306,17 +385,8 @@ Item {
                 radius: Math.max(2, Kirigami.Units.cornerRadius - 2)
                 color: "#16181d"
 
-                // Placeholder until the thumbnail has been read
-                Kirigami.Icon {
-                    anchors.centerIn: parent
-                    width: Math.min(parent.width, parent.height) * 0.4
-                    height: width
-                    visible: thumbImage.status !== Image.Ready
-                    source: "image-x-generic-symbolic"
-                    isMask: true
-                    color: "#8a8f99"
-                    opacity: 0.6
-                }
+                // Until its thumbnail arrives, a card is its name and an empty well: that is
+                // the placeholder, and it is drawn at once in the space reserved for it
 
                 // Enlarged photos stay pixel-exact (nearest neighbour); reduced ones
                 // are filtered, which keeps them free of jagged artifacts
@@ -337,7 +407,8 @@ Item {
                 }
             }
 
-            QQC2.Label {
+            Text {
+                color: Kirigami.Theme.textColor
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
@@ -383,7 +454,7 @@ Item {
                 border.width: 1.5
                 border.color: photoCard.selected ? "#ffffff" : Qt.rgba(1, 1, 1, 0.72)
 
-                QQC2.Label {
+                Text {
                     anchors.centerIn: parent
                     text: photoCard.selected ? "−" : "+"
                     color: "#ffffff"

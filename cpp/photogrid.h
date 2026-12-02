@@ -183,7 +183,10 @@ private:
         QString folderPath;
         int directCount = 0;
         bool isRoot = false;
-        QVariantList childDirs;
+        // Subfolder chips as typed lists: thousands of them never become JavaScript objects
+        QStringList chipNames;
+        QStringList chipPaths;
+        QList<bool> chipLoading;
         int sectionIndex = 0;
         bool collapsed = false;
         bool loading = false;
@@ -194,6 +197,7 @@ private:
         int first = 0;
         int count = 0;
         bool loaded = false;
+        int prefilled = 0; // how many of its cards have been made ahead of the view
         // When it appeared and when its photos arrived (m_clock): what is new fades in
         qint64 bornAt = -1;
         qint64 loadedAt = -1;
@@ -203,7 +207,7 @@ private:
         qreal headerHeight = 0;
         qreal photosY = 0;
         qreal end = 0;
-        bool chips() const { return !collapsed && !childDirs.isEmpty(); }
+        bool chips() const { return !collapsed && !chipNames.isEmpty(); }
     };
     struct Live {
         QQuickItem *item = nullptr;
@@ -319,6 +323,10 @@ private:
     // Creating QML items is the costly part of placing: a few milliseconds' worth
     // per frame, the rest on the next
     QElapsedTimer m_createBudget;
+    // Whenever the view last moved or its content changed: items are made ahead only
+    // while it has been still for a moment
+    QElapsedTimer m_motion;
+    void prefill();
     bool m_createDeferred = false;
     bool m_stale = false;
     bool m_reloadQueued = false;

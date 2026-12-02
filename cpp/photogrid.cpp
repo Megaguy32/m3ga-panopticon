@@ -394,10 +394,13 @@ void PhotoGrid::reload() {
             s.collapsed = g->collapsed;
             s.loading = g->loading;
             s.flattened = g->flattened;
+            s.chipNames.reserve(qsizetype(g->children.size()));
+            s.chipPaths.reserve(qsizetype(g->children.size()));
+            s.chipLoading.reserve(qsizetype(g->children.size()));
             for (const rcore::GridChild &child : g->children) {
-                s.childDirs.append(QVariantMap{{QStringLiteral("name"), child.name},
-                                               {QStringLiteral("path"), child.path},
-                                               {QStringLiteral("loading"), child.loading}});
+                s.chipNames.append(child.name);
+                s.chipPaths.append(child.path);
+                s.chipLoading.append(child.loading);
             }
         } else {
             s = m_sections[held.value(stamp)];
@@ -549,7 +552,7 @@ void PhotoGrid::feedThumbnails() {
     for (int pass = 0; pass < 2 && budget > 0; ++pass) {
         for (auto it = m_thumbQueue.begin(); it != m_thumbQueue.end() && budget > 0;) {
             QQuickItem *item = *it;
-            if (!item || !item->isVisible()) {
+            if (!item) {
                 it = m_thumbQueue.erase(it);
                 continue;
             }
@@ -577,6 +580,71 @@ void PhotoGrid::updatePolish() {
     }
     stream();
     feedThumbnails();
+    prefill();
+}
+
+// Makes the cards of everything around the view while it is still, nearest first, and
+// keeps them hidden with their thumbnails on the way: scrolling then only reveals them
+void PhotoGrid::prefill() {
+    constexpr int kMaxItems = 30000; // beyond this a library is too big to keep all as items
+    if (!m_ctrl || m_sections.isEmpty() || m_laidWidth < 0 || m_needLayout || m_createDeferred) {
+        return;
+    }
+    if (!m_motion.isValid() || m_motion.elapsed() < 250 || memory::low()
+        || m_cards.size() + m_retired.size() >= kMaxItems) {
+        if (!m_motion.isValid()) {
+            m_motion.start();
+        }
+        QTimer::singleShot(120, this, [this] { polish(); }); // looked at again soon
+        return;
+    }
+    PANO_PROFILE("grid: make cards ahead");
+    QElapsedTimer budget;
+    budget.start();
+    const qreal cell = m_rest.cell / std::max<qreal>(m_rest.cell, 1);
+    const qreal cardScale = m_m.cell / m_rest.cell;
+    Q_UNUSED(cell)
+    const int at = std::max(0, sectionAt(m_position));
+    bool more = false;
+    for (int step = 0; step < 2 * m_sections.size() && !more; ++step) {
+        const int s = step % 2 == 0 ? at + step / 2 : at - 1 - step / 2;
+        if (s < 0 || s >= m_sections.size()) {
+            if (at + step / 2 >= m_sections.size() && at - 1 - step / 2 < 0) {
+                break;
+            }
+            continue;
+        }
+        Section &sec = m_sections[s];
+        if (sec.count == 0 || sec.collapsed || sec.prefilled >= sec.count) {
+            continue;
+        }
+        if (!sec.loaded && !loadSection(s)) {
+            continue;
+        }
+        for (; sec.prefilled < sec.photos.size(); ++sec.prefilled) {
+            const Photo &p = sec.photos[sec.prefilled];
+            if (m_cards.contains(p.path) || m_retired.contains(p.path)) {
+                continue;
+            }
+            if (budget.elapsed() >= 8) {
+                more = true;
+                break;
+            }
+            QQuickItem *item = createItem(m_cardDelegate);
+            if (!item) {
+                continue;
+            }
+            fillCard(item, p);
+            item->setVisible(false);
+            item->setSize(QSizeF(m_rest.cardSize, m_rest.cardHeight));
+            item->setTransformOrigin(QQuickItem::TopLeft);
+            item->setScale(cardScale);
+            m_retired.insert(p.path, {item, quint64(qHashMulti(2, p.index, p.path, p.name, p.thumb)) | 1});
+        }
+    }
+    if (more) {
+        QTimer::singleShot(0, this, [this] { polish(); });
+    }
 }
 
 PhotoGrid::Anchor PhotoGrid::currentAnchor() const {
@@ -584,16 +652,17 @@ PhotoGrid::Anchor PhotoGrid::currentAnchor() const {
     if (m_sections.isEmpty() || m_laidWidth < 0) {
         return anchor;
     }
-    // The cursor stays where it is on screen, if it is on screen
+    // A zoom done with the mouse (wheel, pinch, slider) holds what is under the pointer,
+    // vertically. Anything else, the keyboard's zoom included, holds the cursor.
+    if (m_gestureAnchorY >= 0) {
+        return anchorAt(m_gestureAnchorY);
+    }
     const QRectF cursor = cursorRect();
     if (!cursor.isNull() && cursor.bottom() > m_position && cursor.top() < m_position + height()) {
         anchor.valid = true;
         anchor.cursor = true;
         anchor.viewY = cursor.top() - m_position;
         return anchor;
-    }
-    if (m_gestureAnchorY >= 0) {
-        return anchorAt(m_gestureAnchorY);
     }
     if (m_position > 0) {
         return anchorAt(0);
@@ -695,7 +764,7 @@ void PhotoGrid::layout() {
 // ── Items ────────────────────────────────────────────────────────────────────
 
 QQuickItem *PhotoGrid::createItem(QQmlComponent *component) {
-    PANO_PROFILE("QML: create card/header");
+    PANO_PROFILE(component == m_headerDelegate ? "QML: create header" : (component == m_cardDelegate ? "QML: create card" : "QML: create overlay"));
     if (!component) {
         return nullptr;
     }
@@ -738,7 +807,9 @@ void PhotoGrid::fillHeader(QQuickItem *item, const Section &s) {
     item->setProperty("folderPath", s.folderPath);
     item->setProperty("directCount", s.directCount);
     item->setProperty("isRoot", s.isRoot);
-    item->setProperty("childDirs", s.childDirs);
+    item->setProperty("chipNames", s.chipNames);
+    item->setProperty("chipPaths", s.chipPaths);
+    item->setProperty("chipLoading", QVariant::fromValue(s.chipLoading));
     item->setProperty("sectionIndex", s.sectionIndex);
     item->setProperty("isCollapsed", s.collapsed);
     item->setProperty("isLoading", s.loading);
@@ -1088,9 +1159,9 @@ QString PhotoGrid::dropTargetAt(qreal x, qreal y) const {
                     QMetaObject::invokeMethod(chips, "indexAt", Q_RETURN_ARG(int, index),
                                               Q_ARG(qreal, p.x() + chips->property("contentX").toReal()),
                                               Q_ARG(qreal, chips->height() / 2));
-                    const QVariantList dirs = m_sections[s].childDirs;
+                    const QStringList &dirs = m_sections[s].chipPaths;
                     if (index >= 0 && index < dirs.size()) {
-                        path = dirs[index].toMap().value(QStringLiteral("path")).toString();
+                        path = dirs[index];
                     }
                 }
             }
@@ -1125,6 +1196,7 @@ void PhotoGrid::apply(qreal y) {
         return;
     }
     m_position = y;
+    m_motion.restart();
     // Drawn on whole pixels: text is only sharp there
     m_content->setY(-std::round(y));
     emit positionChanged();
