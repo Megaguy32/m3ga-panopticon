@@ -16,9 +16,9 @@ mod tree_model;
 use std::collections::HashSet;
 use std::ffi::c_void;
 #[cfg(not(test))]
-use std::ffi::{c_char, c_int};
-#[cfg(not(test))]
 use std::ffi::CString;
+#[cfg(not(test))]
+use std::ffi::{c_char, c_int};
 
 use crate::core::AppCore;
 
@@ -65,7 +65,8 @@ pub unsafe extern "C" fn rust_core_add_ext(cfg_ptr: *mut c_void, ptr: *const u8,
 /// The one core, for the CXX-Qt objects that read it. The C++ controller owns it
 /// (through the pointer `rust_core_create_from_cfg` returns) and everything runs
 /// on the GUI thread.
-static CORE: std::sync::atomic::AtomicPtr<AppCore> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+static CORE: std::sync::atomic::AtomicPtr<AppCore> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
 pub(crate) fn with_core<R>(f: impl FnOnce(&AppCore) -> R) -> Option<R> {
     let core = CORE.load(std::sync::atomic::Ordering::Acquire);
@@ -138,7 +139,11 @@ fn print_help() {
 #[no_mangle]
 pub unsafe extern "C" fn panopticon_main(argc: c_int, argv: *const *const c_char) -> c_int {
     let raw_args: Vec<String> = (0..argc.max(0) as usize)
-        .map(|i| unsafe { std::ffi::CStr::from_ptr(*argv.add(i)) }.to_string_lossy().into_owned())
+        .map(|i| {
+            unsafe { std::ffi::CStr::from_ptr(*argv.add(i)) }
+                .to_string_lossy()
+                .into_owned()
+        })
         .collect();
 
     let mut target_path: Option<String> = None;

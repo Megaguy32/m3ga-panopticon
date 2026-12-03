@@ -3,13 +3,15 @@
 //! safe clipboard file copy/move operations, 2D keyboard navigation, and persistent zoom.
 
 use std::cmp::Ordering;
-use std::sync::Arc;
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
-use crate::model::{folder_name, is_inside, join, Aggregate, InitialSelection, Place, AGGREGATE_PATH};
+use crate::model::{
+    folder_name, is_inside, join, Aggregate, InitialSelection, Place, AGGREGATE_PATH,
+};
 use crate::scan::Listing;
 
 /// Percent-encode a filesystem path for safe use inside `image://thumb/<id>` & `image://full/<id>`.
@@ -177,7 +179,8 @@ pub fn group_rows(
 ) -> RowGrouping {
     let cols = columns.max(1);
     let mut g = RowGrouping::default();
-    g.photo_positions.resize(photo_count, PhotoGridPos::default());
+    g.photo_positions
+        .resize(photo_count, PhotoGridPos::default());
     // The outermost collapsed folder still open above the current section
     let mut folded: Option<(&str, usize)> = None;
     for (sec_idx, sec) in sections.iter().enumerate() {
@@ -193,7 +196,9 @@ pub fn group_rows(
         let header_row = g.rows.len();
         g.section_header_rows.push(header_row);
         g.hidden_sections.push(false);
-        g.rows.push(ModelRow::Header { section_index: sec_idx });
+        g.rows.push(ModelRow::Header {
+            section_index: sec_idx,
+        });
         if collapsed.contains(&sec.folder_path) {
             folded = Some((sec.folder_path.as_str(), header_row));
             continue;
@@ -202,10 +207,18 @@ pub fn group_rows(
             let list_row = g.rows.len();
             for (col, &gidx) in chunk.iter().enumerate() {
                 if let Some(pos) = g.photo_positions.get_mut(gidx) {
-                    *pos = PhotoGridPos { list_row, header_row, col, visible: true };
+                    *pos = PhotoGridPos {
+                        list_row,
+                        header_row,
+                        col,
+                        visible: true,
+                    };
                 }
             }
-            g.rows.push(ModelRow::Photos { section_index: sec_idx, photo_indices: chunk.to_vec() });
+            g.rows.push(ModelRow::Photos {
+                section_index: sec_idx,
+                photo_indices: chunk.to_vec(),
+            });
         }
     }
     g
@@ -314,7 +327,6 @@ pub enum Activation {
     /// Below the prime folder but holding no photos to scroll to.
     Empty,
 }
-
 
 pub struct AppCore {
     pub supported_exts: HashSet<String>,
@@ -706,7 +718,11 @@ impl AppCore {
         prefer_subpath: Option<&str>,
     ) {
         // What has the focus carries over to the new prime folder, if it is there
-        let kept = if select_file.is_none() { self.place_of(self.cursor) } else { None };
+        let kept = if select_file.is_none() {
+            self.place_of(self.cursor)
+        } else {
+            None
+        };
         self.selection_history.clear();
         self.selection_at = 0;
         self.sections.clear();
@@ -815,7 +831,8 @@ impl AppCore {
         if current.is_some_and(|l| l.root == root && l.aggregate == aggregate) {
             return;
         }
-        self.history.truncate((self.history_pos + 1).max(0) as usize);
+        self.history
+            .truncate((self.history_pos + 1).max(0) as usize);
         self.history.push(Location {
             root: root.to_string(),
             aggregate,
@@ -913,7 +930,11 @@ impl AppCore {
     pub fn rescan_current_root(&mut self) {
         let seq = self.intake.next_seq();
         self.tell(crate::intake::Msg::ClearFresh { seq });
-        self.build_state.lock().unwrap_or_else(|e| e.into_inner()).barren.clear();
+        self.build_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .barren
+            .clear();
         self.invalidate_listings();
         self.refresh_model();
         self.rebuild_file_tree();
@@ -934,7 +955,9 @@ impl AppCore {
             .map(|s| s.folder_path.as_str())
             .chain(std::iter::once(self.root_path.as_str()))
             .filter(|d| {
-                self.listings.contains_key(*d) && !self.watched.contains(*d) && !self.loading_paths.contains(*d)
+                self.listings.contains_key(*d)
+                    && !self.watched.contains(*d)
+                    && !self.loading_paths.contains(*d)
             })
             .take(room)
             .map(str::to_string)
@@ -943,7 +966,10 @@ impl AppCore {
             self.watched.extend(new.iter().cloned());
             self.asked.extend(new.iter().cloned());
             let seq = self.intake.next_seq();
-            self.tell(crate::intake::Msg::Fresh { dirs: new.clone(), seq });
+            self.tell(crate::intake::Msg::Fresh {
+                dirs: new.clone(),
+                seq,
+            });
         }
         new
     }
@@ -956,7 +982,11 @@ impl AppCore {
             return false;
         }
         let seq = self.intake.next_seq();
-        self.tell(crate::intake::Msg::Changed { dir: dir.to_string(), gone, seq });
+        self.tell(crate::intake::Msg::Changed {
+            dir: dir.to_string(),
+            gone,
+            seq,
+        });
         self.asked.remove(dir);
         self.forget_barren(dir);
         if gone {
@@ -1080,7 +1110,11 @@ impl AppCore {
         // Folders that vanish into the flat view cannot stay selected on their own.
         self.collapse_return.clear();
         self.refresh_model();
-        let shown: HashSet<&str> = self.sections.iter().map(|s| s.folder_path.as_str()).collect();
+        let shown: HashSet<&str> = self
+            .sections
+            .iter()
+            .map(|s| s.folder_path.as_str())
+            .collect();
         let gone: Vec<String> = self
             .selected_folders
             .iter()
@@ -1090,7 +1124,11 @@ impl AppCore {
         for folder in gone {
             self.selected_folders.remove(&folder);
         }
-        if let Some(sec) = self.sections.iter().position(|s| s.folder_path == folder_path) {
+        if let Some(sec) = self
+            .sections
+            .iter()
+            .position(|s| s.folder_path == folder_path)
+        {
             if !matches!(self.cursor, CursorTarget::Photo(_)) {
                 self.cursor = CursorTarget::Folder(sec);
             }
@@ -1099,7 +1137,12 @@ impl AppCore {
     }
 
     pub fn rebuild_rows(&mut self) {
-        let grouped = group_rows(&self.sections, self.photos.len(), self.columns, &self.collapsed_folders);
+        let grouped = group_rows(
+            &self.sections,
+            self.photos.len(),
+            self.columns,
+            &self.collapsed_folders,
+        );
         self.set_rows(grouped);
     }
 
@@ -1220,11 +1263,9 @@ impl AppCore {
 
         // Select the wanted entry, or its nearest visible ancestor if it was collapsed away.
         let found = select.as_deref().and_then(|wanted| {
-            Path::new(wanted).ancestors().find_map(|a| {
-                self.tree_rows
-                    .iter()
-                    .position(|r| Path::new(&r.path) == a)
-            })
+            Path::new(wanted)
+                .ancestors()
+                .find_map(|a| self.tree_rows.iter().position(|r| Path::new(&r.path) == a))
         });
         self.tree_current_index = match found {
             Some(pos) => pos as i32,
@@ -1887,7 +1928,12 @@ impl AppCore {
 
     /// `mode`: 0 replaces the selection, 1 (Shift) adds to it, 2 (Ctrl) toggles.
     /// Returns true if the selection changed.
-    pub fn update_band(&mut self, covered: &[usize], covered_folders: &[String], mode: i32) -> bool {
+    pub fn update_band(
+        &mut self,
+        covered: &[usize],
+        covered_folders: &[String],
+        mode: i32,
+    ) -> bool {
         let Some((base_photos, base_folders)) = &self.band_base else {
             return false;
         };
@@ -1924,7 +1970,10 @@ impl AppCore {
         let Some((base_photos, base_folders)) = self.band_base.take() else {
             return;
         };
-        if let Some(gidx) = usize::try_from(last).ok().filter(|&i| i < self.photos.len()) {
+        if let Some(gidx) = usize::try_from(last)
+            .ok()
+            .filter(|&i| i < self.photos.len())
+        {
             self.collapse_return.clear();
             self.cursor = CursorTarget::Photo(gidx);
             self.selection_anchor = self.cursor;
@@ -2116,7 +2165,11 @@ impl AppCore {
     /// viewer they still mean the first and last photo.
     pub fn move_row_edge_with_mode(&mut self, mode: NavMode, end: bool) -> bool {
         if self.view_mode == ViewMode::Viewer {
-            return if end { self.move_end_with_mode(mode) } else { self.move_home_with_mode(mode) };
+            return if end {
+                self.move_end_with_mode(mode)
+            } else {
+                self.move_home_with_mode(mode)
+            };
         }
         let CursorTarget::Photo(photo) = self.cursor else {
             return false;
@@ -2127,7 +2180,11 @@ impl AppCore {
         let Some(ModelRow::Photos { photo_indices, .. }) = self.rows.get(pos.list_row) else {
             return false;
         };
-        let target = if end { photo_indices.last() } else { photo_indices.first() };
+        let target = if end {
+            photo_indices.last()
+        } else {
+            photo_indices.first()
+        };
         let Some(&target) = target else {
             return false;
         };
@@ -2170,10 +2227,10 @@ impl AppCore {
     pub fn selected_file_paths(&self) -> Vec<String> {
         // Whatever lies inside a selected folder travels with that folder.
         let inside_selected = |path: &str| {
-            Path::new(path)
-                .ancestors()
-                .skip(1)
-                .any(|a| a.to_str().is_some_and(|a| self.selected_folders.contains(a)))
+            Path::new(path).ancestors().skip(1).any(|a| {
+                a.to_str()
+                    .is_some_and(|a| self.selected_folders.contains(a))
+            })
         };
         let mut out = Vec::new();
         let mut photo_indices: Vec<usize> = self.selected_photos.iter().copied().collect();
@@ -2428,11 +2485,23 @@ mod tests {
 
     #[test]
     fn test_natural_cmp_orders_numbers_humanly() {
-        let mut names = vec!["img_10.png", "img_2.png", "img_1.png", "img_02.png", "alpha.png"];
+        let mut names = vec![
+            "img_10.png",
+            "img_2.png",
+            "img_1.png",
+            "img_02.png",
+            "alpha.png",
+        ];
         names.sort_by(|a, b| natural_cmp(a, b));
         assert_eq!(
             names,
-            vec!["alpha.png", "img_1.png", "img_02.png", "img_2.png", "img_10.png"]
+            vec![
+                "alpha.png",
+                "img_1.png",
+                "img_02.png",
+                "img_2.png",
+                "img_10.png"
+            ]
         );
     }
 
@@ -2450,9 +2519,17 @@ mod tests {
 
         core.record_selection();
         assert!(core.select_all());
-        assert_eq!(core.total_selected_count(), 5, "four photos and the subfolder");
+        assert_eq!(
+            core.total_selected_count(),
+            5,
+            "four photos and the subfolder"
+        );
         let sub = format!("{}/sub", core.root_path);
-        assert_eq!(core.selected_file_paths().len(), 4, "d.png travels with sub/");
+        assert_eq!(
+            core.selected_file_paths().len(),
+            4,
+            "d.png travels with sub/"
+        );
         core.record_selection();
 
         // Plain drag replaces, and the previous multi-selection can be restored
@@ -2484,7 +2561,11 @@ mod tests {
         assert!(core.is_folder_selected(&sub));
 
         // Collapse parks the cursor on the header; expanding returns it
-        let inside = core.photos.iter().position(|p| *p.folder_path == *sub).unwrap();
+        let inside = core
+            .photos
+            .iter()
+            .position(|p| *p.folder_path == *sub)
+            .unwrap();
         core.click_photo(inside as i32, NavMode::Normal);
         core.toggle_folder_collapsed(&sub);
         assert!(matches!(core.cursor, CursorTarget::Folder(_)));
@@ -2512,7 +2593,11 @@ mod tests {
         core.click_folder(&sub, NavMode::Normal);
         assert_eq!(core.cursor_up(), None);
         assert_eq!(core.cursor, CursorTarget::Folder(0));
-        let above = Path::new(&root).parent().unwrap().to_string_lossy().to_string();
+        let above = Path::new(&root)
+            .parent()
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
         assert_eq!(core.cursor_up(), Some(above));
         assert_eq!(core.root_path, root);
 
@@ -2521,9 +2606,14 @@ mod tests {
         core.click_photo(2, NavMode::Ctrl);
         core.click_photo(3, NavMode::Shift);
         assert!(!core.is_photo_selected(1));
-        assert!(core.is_folder_selected(&sub), "the range crosses the subfolder header");
+        assert!(
+            core.is_folder_selected(&sub),
+            "the range crosses the subfolder header"
+        );
         assert_eq!(core.total_selected_count(), 4);
-        assert!(core.is_photo_selected(0) && core.is_photo_selected(2) && core.is_photo_selected(3));
+        assert!(
+            core.is_photo_selected(0) && core.is_photo_selected(2) && core.is_photo_selected(3)
+        );
 
         // Esc unselects and offers to restore; the cursor stays
         let cursor = core.cursor;
@@ -2538,7 +2628,10 @@ mod tests {
         core.toggle_folder_collapsed(&sub);
         core.view_scroll = 42.0;
         assert!(core.load_directory(&sub, true, None, None));
-        assert_eq!(core.tree_rows[0].path, sub, "tree top follows the prime folder");
+        assert_eq!(
+            core.tree_rows[0].path, sub,
+            "tree top follows the prime folder"
+        );
         core.toggle_folder_collapsed(&sub);
         assert!(core.go_back());
         assert_eq!(core.root_path, root);
@@ -2561,7 +2654,13 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(base.join("a/deep")).unwrap();
         fs::create_dir_all(base.join("b")).unwrap();
-        for name in ["top.png", "a/a1.png", "a/deep/d1.png", "a/deep/d2.png", "b/b1.png"] {
+        for name in [
+            "top.png",
+            "a/a1.png",
+            "a/deep/d1.png",
+            "a/deep/d2.png",
+            "b/b1.png",
+        ] {
             fs::write(base.join(name), b"x").unwrap();
         }
         let wait = |core: &mut AppCore| {
@@ -2606,7 +2705,11 @@ mod tests {
         let sec = core.sections.iter().find(|s| s.folder_path == a).unwrap();
         assert_eq!(sec.photo_indices.len(), 3);
         let inner = core.photo_index(&format!("{deep}/d2.png")).unwrap();
-        assert_eq!(core.cursor, CursorTarget::Photo(inner), "the cursor stays on its file");
+        assert_eq!(
+            core.cursor,
+            CursorTarget::Photo(inner),
+            "the cursor stays on its file"
+        );
         assert_eq!(core.paste_destination_candidates(), vec![a.clone()]);
         core.toggle_flattened(&a);
         assert_eq!(core.paste_destination_candidates(), vec![deep.clone()]);
@@ -2621,7 +2724,11 @@ mod tests {
         assert_eq!(core.photos.len(), 4);
         assert!(core.go_back());
         wait(&mut core);
-        assert_eq!(core.total_selected_count(), 2, "Back restores the selection");
+        assert_eq!(
+            core.total_selected_count(),
+            2,
+            "Back restores the selection"
+        );
         assert!(core.aggregate_selection(false));
         wait(&mut core);
         assert_eq!(core.photos.len(), 2);
@@ -2651,7 +2758,9 @@ mod tests {
         assert_eq!(core.photos.len(), 3);
         let c = format!("{root}/c.png");
         assert!(core.file_changed(&c));
-        assert!(core.photos[core.photo_index(&c).unwrap()].thumb_url.ends_with("?v=1"));
+        assert!(core.photos[core.photo_index(&c).unwrap()]
+            .thumb_url
+            .ends_with("?v=1"));
 
         // Back shows the snapshot, and notices what changed meanwhile
         assert!(core.load_directory(&sub, true, None, None));
@@ -2677,7 +2786,12 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(base.join("sub")).unwrap();
         fs::create_dir_all(base.join("other")).unwrap();
-        for f in ["a.png", "sub/holiday_01.png", "sub/holiday_02.png", "other/holiday_03.png"] {
+        for f in [
+            "a.png",
+            "sub/holiday_01.png",
+            "sub/holiday_02.png",
+            "other/holiday_03.png",
+        ] {
             fs::write(base.join(f), b"x").unwrap();
         }
         let mut core = AppCore::new(HashSet::new());
@@ -2727,7 +2841,9 @@ mod tests {
         assert_eq!(all, ["other", "sub"]);
         core.set_search_query("png"); // matches the images, not the subfolders' names
         wait(&mut core);
-        assert!(chips(&core).iter().all(|c| ["sub", "other"].contains(&c.as_str())));
+        assert!(chips(&core)
+            .iter()
+            .all(|c| ["sub", "other"].contains(&c.as_str())));
         core.set_search_query("oth");
         wait(&mut core);
         assert!(!chips(&core).contains(&"sub".to_string()));
@@ -2807,7 +2923,10 @@ mod tests {
         let sub_a = format!("{root_s}/sub_a");
         assert_eq!(core.tree_rows[0].path, root_s);
         let sub_a_row = core.tree_rows.iter().position(|r| r.path == sub_a).unwrap() as i32;
-        assert!(matches!(core.tree_activate_row(sub_a_row), Activation::Scrolled(_)));
+        assert!(matches!(
+            core.tree_activate_row(sub_a_row),
+            Activation::Scrolled(_)
+        ));
         assert_eq!(core.root_path, root_s);
         assert_eq!(core.tree_current_path(), Some(sub_a.as_str()));
 
@@ -2824,7 +2943,11 @@ mod tests {
         // With "/" pinned, entering a folder outside the prime folder makes it prime
         core.set_tree_top_is_fs_root(true);
         let parent = base.canonicalize().unwrap().to_string_lossy().to_string();
-        let row = core.tree_rows.iter().position(|r| r.path == parent).unwrap() as i32;
+        let row = core
+            .tree_rows
+            .iter()
+            .position(|r| r.path == parent)
+            .unwrap() as i32;
         assert_eq!(core.tree_click_row(row), Activation::Nothing);
         assert_eq!(core.root_path, root_s);
         assert_eq!(core.tree_activate_row(row), Activation::Entered);

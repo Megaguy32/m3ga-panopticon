@@ -186,7 +186,12 @@ pub mod ffi {
         fn invert_selection(core: &mut AppCore) -> bool;
         fn unselect(core: &mut AppCore) -> bool;
         fn begin_band(core: &mut AppCore);
-        fn update_band(core: &mut AppCore, indices: &[i32], folders: &QStringList, mode: i32) -> bool;
+        fn update_band(
+            core: &mut AppCore,
+            indices: &[i32],
+            folders: &QStringList,
+            mode: i32,
+        ) -> bool;
         fn end_band(core: &mut AppCore, mode: i32, last: i32);
         fn record_selection(core: &mut AppCore);
         fn undo_selection(core: &mut AppCore) -> bool;
@@ -251,7 +256,9 @@ pub mod ffi {
 use ffi::{Crumb, GridRows, PhotoInfo, TreeActivation};
 pub(crate) use ffi::{GridChild, GridPhoto, GridSection};
 
-pub(crate) use crate::grid::{grid_photos, grid_row_folder, grid_sections, grid_signature, grid_update};
+pub(crate) use crate::grid::{
+    grid_photos, grid_row_folder, grid_sections, grid_signature, grid_update,
+};
 pub(crate) use ffi::{GridPhotos, GridUpdate};
 
 fn qs(s: &str) -> QString {
@@ -581,8 +588,14 @@ fn begin_band(core: &mut AppCore) {
 }
 
 fn update_band(core: &mut AppCore, indices: &[i32], folders: &QStringList, mode: i32) -> bool {
-    let covered: Vec<usize> = indices.iter().filter_map(|&i| usize::try_from(i).ok()).collect();
-    let folders: Vec<String> = QList::<QString>::from(folders).iter().map(String::from).collect();
+    let covered: Vec<usize> = indices
+        .iter()
+        .filter_map(|&i| usize::try_from(i).ok())
+        .collect();
+    let folders: Vec<String> = QList::<QString>::from(folders)
+        .iter()
+        .map(String::from)
+        .collect();
     core.update_band(&covered, &folders, mode)
 }
 

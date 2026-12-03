@@ -95,9 +95,15 @@ pub(crate) fn grid_update(core: &AppCore, known: &[u64]) -> GridUpdate {
         let collapsed = core.collapsed_folders.contains(&sec.folder_path);
         let stamp = section_stamp(core, sec);
         update.stamps.push(stamp);
-        update.first_indices.push(sec.photo_indices.first().map_or(0, |&i| i as i32));
+        update
+            .first_indices
+            .push(sec.photo_indices.first().map_or(0, |&i| i as i32));
         update.section_indices.push(*section_index as i32);
-        update.counts.push(if collapsed { 0 } else { sec.photo_indices.len() as i32 });
+        update.counts.push(if collapsed {
+            0
+        } else {
+            sec.photo_indices.len() as i32
+        });
         update.collapsed.push(collapsed);
         if known.contains(&stamp) || !sent.insert(stamp) {
             continue;
@@ -115,7 +121,11 @@ pub(crate) fn grid_update(core: &AppCore, known: &[u64]) -> GridUpdate {
             children: sec
                 .child_dirs
                 .iter()
-                .map(|c| GridChild { name: QString::from(&c.name), path: QString::from(&c.path), loading: c.loading })
+                .map(|c| GridChild {
+                    name: QString::from(&c.name),
+                    path: QString::from(&c.path),
+                    loading: c.loading,
+                })
                 .collect(),
             photos: Vec::new(),
         });
@@ -124,9 +134,14 @@ pub(crate) fn grid_update(core: &AppCore, known: &[u64]) -> GridUpdate {
 }
 
 pub(crate) fn grid_photos(core: &AppCore, section_index: i32, stamp: u64) -> GridPhotos {
-    let section = usize::try_from(section_index).ok().and_then(|i| core.sections.get(i));
+    let section = usize::try_from(section_index)
+        .ok()
+        .and_then(|i| core.sections.get(i));
     let Some(sec) = section.filter(|s| section_stamp(core, s) == stamp) else {
-        return GridPhotos { current: false, photos: Vec::new() };
+        return GridPhotos {
+            current: false,
+            photos: Vec::new(),
+        };
     };
     // Always the photos, folded or not: the grid keeps them for when it unfolds
     let photos = sec
@@ -140,7 +155,10 @@ pub(crate) fn grid_photos(core: &AppCore, section_index: i32, stamp: u64) -> Gri
             thumb: QString::from(&*p.thumb_url),
         })
         .collect();
-    GridPhotos { current: true, photos }
+    GridPhotos {
+        current: true,
+        photos,
+    }
 }
 
 /// Whether what the grid shows changed: each shown section's stamp (computed
@@ -153,7 +171,9 @@ pub(crate) fn grid_signature(core: &AppCore) -> u64 {
             if let Some(sec) = core.sections.get(*section_index) {
                 section_index.hash(&mut hasher);
                 section_stamp(core, sec).hash(&mut hasher);
-                core.collapsed_folders.contains(&sec.folder_path).hash(&mut hasher);
+                core.collapsed_folders
+                    .contains(&sec.folder_path)
+                    .hash(&mut hasher);
                 sec.photo_indices.first().hash(&mut hasher);
             }
         }
@@ -197,9 +217,19 @@ mod tests {
 
         core.columns = 3;
         core.rebuild_rows();
-        assert_eq!(grid_signature(&core), before, "regrouping rows is not a change");
+        assert_eq!(
+            grid_signature(&core),
+            before,
+            "regrouping rows is not a change"
+        );
 
-        let first = String::from(&sections.iter().find(|s| !s.photos.is_empty()).unwrap().folder_path);
+        let first = String::from(
+            &sections
+                .iter()
+                .find(|s| !s.photos.is_empty())
+                .unwrap()
+                .folder_path,
+        );
         core.collapsed_folders.insert(first);
         core.rebuild_rows();
         assert_ne!(grid_signature(&core), before, "collapsing is a change");
@@ -217,15 +247,26 @@ mod tests {
         core.blocking = true;
         core.init_target(Some(dir.to_str().unwrap()));
         let deep = dir.join("a/deep").to_string_lossy().to_string();
-        assert!(core.build_state.lock().unwrap().barren.contains(&deep), "a listed subtree without images is skipped");
-        assert_eq!(core.sections.iter().filter(|s| !s.photo_indices.is_empty()).count(), 1);
+        assert!(
+            core.build_state.lock().unwrap().barren.contains(&deep),
+            "a listed subtree without images is skipped"
+        );
+        assert_eq!(
+            core.sections
+                .iter()
+                .filter(|s| !s.photo_indices.is_empty())
+                .count(),
+            1
+        );
 
         std::fs::write(dir.join("a/deep/deeper/y.png"), b"y").unwrap();
         let deeper = dir.join("a/deep/deeper").to_string_lossy().to_string();
         core.directory_changed(&deeper, false);
         core.refresh_model();
         assert!(
-            core.sections.iter().any(|s| s.folder_path == deeper && s.photo_indices.len() == 1),
+            core.sections
+                .iter()
+                .any(|s| s.folder_path == deeper && s.photo_indices.len() == 1),
             "the folder shows once it holds an image"
         );
         let _ = std::fs::remove_dir_all(&dir);

@@ -54,20 +54,27 @@ impl AppCore {
 
     /// Asks for several folders at once
     pub fn want_many(&mut self, dirs: Vec<String>) {
-        let dirs: Vec<String> = dirs.into_iter().filter(|d| !self.asked.contains(d)).collect();
+        let dirs: Vec<String> = dirs
+            .into_iter()
+            .filter(|d| !self.asked.contains(d))
+            .collect();
         if dirs.is_empty() {
             return;
         }
         self.asked.extend(dirs.iter().cloned());
-        let descend = (self.recursive && self.aggregate.is_none())
-            .then(|| crate::intake::Descend { root: self.root_path.clone(), show_hidden: self.show_hidden });
+        let descend =
+            (self.recursive && self.aggregate.is_none()).then(|| crate::intake::Descend {
+                root: self.root_path.clone(),
+                show_hidden: self.show_hidden,
+            });
         let seq = self.intake.next_seq();
         self.tell(crate::intake::Msg::List { dirs, descend, seq });
     }
 
     /// Tells the collector (see intake.rs), then takes its latest snapshot
     pub fn tell(&mut self, msg: crate::intake::Msg) {
-        self.intake.send(msg, self.blocking, &self.supported_exts, &self.dirty);
+        self.intake
+            .send(msg, self.blocking, &self.supported_exts, &self.dirty);
         if self.blocking {
             self.sync_listings();
         } else {
@@ -94,7 +101,8 @@ impl AppCore {
     /// Forgets what has been asked for, so that the next build lists again. The
     /// old listings stay on screen until the new ones arrive.
     pub fn invalidate_listings(&mut self) {
-        self.intake.invalidate(self.blocking, &self.supported_exts, &self.dirty);
+        self.intake
+            .invalidate(self.blocking, &self.supported_exts, &self.dirty);
         self.asked.clear();
         self.sync_listings();
         // The first listings of a load are shown at once
@@ -109,7 +117,10 @@ impl AppCore {
     /// Folders are still being listed, or the view does not show all that has
     /// been listed yet
     pub fn is_loading(&self) -> bool {
-        !self.loading_paths.is_empty() || self.listings_in_flight || self.refresh_pending || self.build_rx.is_some()
+        !self.loading_paths.is_empty()
+            || self.listings_in_flight
+            || self.refresh_pending
+            || self.build_rx.is_some()
     }
 
     /// Takes in what the collector and the builder delivered; true if the view
@@ -156,14 +167,16 @@ impl AppCore {
             self.last_refresh = Some(Instant::now());
             let builder = self.builder();
             let (tx, rx) = std::sync::mpsc::channel();
-            let spawned = std::thread::Builder::new().name("pano-build".into()).spawn(move || {
-                crate::priority::give_way(crate::priority::BUILDING);
-                let started = Instant::now();
-                let built = builder.build();
-                if tx.send((built, started.elapsed())).is_ok() {
-                    crate::scan_notifier::wake();
-                }
-            });
+            let spawned = std::thread::Builder::new()
+                .name("pano-build".into())
+                .spawn(move || {
+                    crate::priority::give_way(crate::priority::BUILDING);
+                    let started = Instant::now();
+                    let built = builder.build();
+                    if tx.send((built, started.elapsed())).is_ok() {
+                        crate::scan_notifier::wake();
+                    }
+                });
             if spawned.is_ok() {
                 self.build_rx = Some(rx);
             } else {
@@ -203,7 +216,10 @@ impl AppCore {
     /// A listing changed: the folder and those above it may hold images now.
     /// Noted for the next build, without waiting for one that is running.
     pub fn forget_barren(&mut self, dir: &str) {
-        self.dirty.lock().unwrap_or_else(|e| e.into_inner()).push(dir.to_string());
+        self.dirty
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(dir.to_string());
     }
 
     /// The snapshot a build works from: copying the listings is O(1)
@@ -236,7 +252,10 @@ impl AppCore {
 
     pub fn place_of(&self, target: CursorTarget) -> Option<Place> {
         match target {
-            CursorTarget::Photo(i) => self.photos.get(i).map(|p| Place::Photo(p.file_path.to_string())),
+            CursorTarget::Photo(i) => self
+                .photos
+                .get(i)
+                .map(|p| Place::Photo(p.file_path.to_string())),
             CursorTarget::Folder(s) => self
                 .sections
                 .get(s)
@@ -270,7 +289,12 @@ impl AppCore {
             let built = self.builder().build();
             // Listed on the spot when blocking (tests): build again with them, and
             // show only the complete result
-            if self.blocking && built.wanted.iter().any(|d| !self.listings.contains_key(d.as_str())) {
+            if self.blocking
+                && built
+                    .wanted
+                    .iter()
+                    .any(|d| !self.listings.contains_key(d.as_str()))
+            {
                 let known = self.listings.len();
                 for dir in &built.wanted {
                     self.want(dir);
@@ -300,7 +324,11 @@ impl AppCore {
         let wanted = built.wanted;
         self.want_many(wanted);
         if std::mem::take(&mut self.reverify) {
-            let shown: Vec<String> = self.sections.iter().map(|s| s.folder_path.clone()).collect();
+            let shown: Vec<String> = self
+                .sections
+                .iter()
+                .map(|s| s.folder_path.clone())
+                .collect();
             self.want_many(shown);
         }
         if built.columns == self.columns && built.collapsed == self.collapsed_folders {
@@ -333,7 +361,8 @@ impl AppCore {
         self.current_index = current
             .and_then(|p| index_of.get(&p).copied())
             .map_or(-1, |i| i as i32);
-        self.intake.discard((old_sections, old_photos, index_of), self.blocking);
+        self.intake
+            .discard((old_sections, old_photos, index_of), self.blocking);
 
         self.cursor = cursor
             .and_then(|p| self.target_of(&p))

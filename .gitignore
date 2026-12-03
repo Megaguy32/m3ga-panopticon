@@ -1,3 +1,12 @@
 /target/
 /build/
 /build-prof/
+/build-*/
+# scratch material that is not part of the project
+/paste-bin/
+/spike/
+# packaging build products
+/packaging/arch/src/
+/packaging/arch/pkg/
+/packaging/arch/*.tar.*
+/packaging/arch/*.pkg.tar.*

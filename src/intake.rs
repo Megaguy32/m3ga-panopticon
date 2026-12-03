@@ -37,16 +37,34 @@ pub enum Msg {
     /// A scanner's result
     Found(ScanResult),
     /// List these folders, once per load
-    List { dirs: Vec<String>, descend: Option<Descend>, seq: u64 },
+    List {
+        dirs: Vec<String>,
+        descend: Option<Descend>,
+        seq: u64,
+    },
     /// A new load: what was asked for and found earlier no longer count
-    Invalidate { generation: u64, seq: u64 },
+    Invalidate {
+        generation: u64,
+        seq: u64,
+    },
     /// Kept current by the file watcher from now on: never read again
-    Fresh { dirs: Vec<String>, seq: u64 },
+    Fresh {
+        dirs: Vec<String>,
+        seq: u64,
+    },
     /// The watcher saw `dir` change (or go): read it again when wanted
-    Changed { dir: String, gone: bool, seq: u64 },
-    ClearFresh { seq: u64 },
+    Changed {
+        dir: String,
+        gone: bool,
+        seq: u64,
+    },
+    ClearFresh {
+        seq: u64,
+    },
     /// Something else the builds depend on changed
-    Touch { seq: u64 },
+    Touch {
+        seq: u64,
+    },
     /// An old snapshot, to be freed on the collector's thread
     Discard(Box<dyn Send>),
 }
@@ -144,10 +162,15 @@ impl State {
         }
         let known = self.snap.listings.get(result.path.as_str());
         // A partial listing never replaces a fuller one from an earlier load
-        let shrinks = !result.done && known.is_some_and(|k| k.photos.len() > result.listing.photos.len());
+        let shrinks =
+            !result.done && known.is_some_and(|k| k.photos.len() > result.listing.photos.len());
         if !shrinks && known.map(|k| k.as_ref()) != Some(&result.listing) {
             if result.done {
-                if let Some(d) = self.descend.as_ref().filter(|d| Path::new(&result.path).starts_with(&d.root)) {
+                if let Some(d) = self
+                    .descend
+                    .as_ref()
+                    .filter(|d| Path::new(&result.path).starts_with(&d.root))
+                {
                     let below: Vec<String> = result
                         .listing
                         .subdirs
@@ -159,7 +182,9 @@ impl State {
                 }
             }
             fx.dirty.push(result.path.clone());
-            self.snap.listings.insert(result.path.as_str().into(), Arc::new(result.listing));
+            self.snap
+                .listings
+                .insert(result.path.as_str().into(), Arc::new(result.listing));
             self.snap.epoch += 1;
             fx.changed = true;
         }
@@ -176,6 +201,7 @@ struct Threaded {
 }
 
 /// The GUI thread's side
+#[derive(Default)]
 pub struct Intake {
     /// Published by the collector; replaced, never changed in place
     latest: Arc<Mutex<Arc<Snapshot>>>,
@@ -186,19 +212,6 @@ pub struct Intake {
     local: State,
     seq: u64,
     generation: u64,
-}
-
-impl Default for Intake {
-    fn default() -> Self {
-        Self {
-            latest: Arc::default(),
-            news: Arc::default(),
-            thread: None,
-            local: State::default(),
-            seq: 0,
-            generation: 0,
-        }
-    }
 }
 
 impl Intake {
@@ -265,20 +278,35 @@ impl Intake {
         while let Some(msg) = queue.pop() {
             let mut fx = Effects::default();
             self.local.apply(msg, &mut fx);
-            dirty.lock().unwrap_or_else(|e| e.into_inner()).extend(fx.dirty);
+            dirty
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .extend(fx.dirty);
             for dir in fx.to_list {
                 let listing = list_directory(Path::new(&dir), exts, |_| true);
                 let generation = self.local.generation;
-                queue.push(Msg::Found(ScanResult { path: dir, generation, listing, done: true }));
+                queue.push(Msg::Found(ScanResult {
+                    path: dir,
+                    generation,
+                    listing,
+                    done: true,
+                }));
             }
         }
     }
 }
 
-fn start(latest: &Arc<Mutex<Arc<Snapshot>>>, news: &Arc<AtomicBool>, exts: &HashSet<String>, dirty: &Dirty) -> Threaded {
+fn start(
+    latest: &Arc<Mutex<Arc<Snapshot>>>,
+    news: &Arc<AtomicBool>,
+    exts: &HashSet<String>,
+    dirty: &Dirty,
+) -> Threaded {
     let (tx, rx) = channel::<Msg>();
     let found = tx.clone();
-    let scanner = Arc::new(Scanner::new(exts.clone(), move |result| found.send(Msg::Found(result)).is_ok()));
+    let scanner = Arc::new(Scanner::new(exts.clone(), move |result| {
+        found.send(Msg::Found(result)).is_ok()
+    }));
     let collector = Collector {
         latest: Arc::downgrade(latest),
         news: Arc::clone(news),
@@ -311,7 +339,11 @@ impl Collector {
         let mut published = Instant::now();
         let mut unpublished = false;
         loop {
-            let wait = if unpublished { PUBLISH_EVERY.saturating_sub(published.elapsed()) } else { Duration::from_secs(1) };
+            let wait = if unpublished {
+                PUBLISH_EVERY.saturating_sub(published.elapsed())
+            } else {
+                Duration::from_secs(1)
+            };
             let first = match rx.recv_timeout(wait) {
                 Ok(msg) => msg,
                 // Ends with the application's core
@@ -333,10 +365,17 @@ impl Collector {
             while let Some(msg) = next {
                 self.state.apply(msg, &mut fx);
                 taken += 1;
-                next = if taken < 512 { rx.try_recv().ok() } else { None };
+                next = if taken < 512 {
+                    rx.try_recv().ok()
+                } else {
+                    None
+                };
             }
             if !fx.dirty.is_empty() {
-                self.dirty.lock().unwrap_or_else(|e| e.into_inner()).extend(fx.dirty);
+                self.dirty
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .extend(fx.dirty);
             }
             if !fx.to_list.is_empty() {
                 if let Some(scanner) = self.scanner.upgrade() {

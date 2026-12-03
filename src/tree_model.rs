@@ -3,7 +3,9 @@
 use core::pin::Pin;
 
 use cxx_qt::CxxQtType;
-use cxx_qt_lib::{QByteArray, QHash, QHashPair_i32_QByteArray, QModelIndex, QString, QVariant, QVector};
+use cxx_qt_lib::{
+    QByteArray, QHash, QHashPair_i32_QByteArray, QModelIndex, QString, QVariant, QVector,
+};
 
 use crate::core::TreeRow;
 
@@ -63,17 +65,32 @@ pub mod qobject {
         );
 
         #[inherit]
-        fn index(self: &FolderTreeModel, row: i32, column: i32, parent: &QModelIndex) -> QModelIndex;
+        fn index(
+            self: &FolderTreeModel,
+            row: i32,
+            column: i32,
+            parent: &QModelIndex,
+        ) -> QModelIndex;
 
         #[inherit]
         #[cxx_name = "beginInsertRows"]
-        unsafe fn begin_insert_rows(self: Pin<&mut FolderTreeModel>, parent: &QModelIndex, first: i32, last: i32);
+        unsafe fn begin_insert_rows(
+            self: Pin<&mut FolderTreeModel>,
+            parent: &QModelIndex,
+            first: i32,
+            last: i32,
+        );
         #[inherit]
         #[cxx_name = "endInsertRows"]
         unsafe fn end_insert_rows(self: Pin<&mut FolderTreeModel>);
         #[inherit]
         #[cxx_name = "beginRemoveRows"]
-        unsafe fn begin_remove_rows(self: Pin<&mut FolderTreeModel>, parent: &QModelIndex, first: i32, last: i32);
+        unsafe fn begin_remove_rows(
+            self: Pin<&mut FolderTreeModel>,
+            parent: &QModelIndex,
+            first: i32,
+            last: i32,
+        );
         #[inherit]
         #[cxx_name = "endRemoveRows"]
         unsafe fn end_remove_rows(self: Pin<&mut FolderTreeModel>);
@@ -120,7 +137,10 @@ impl qobject::FolderTreeModel {
     }
 
     fn data(&self, index: &QModelIndex, role: i32) -> QVariant {
-        let Some(row) = usize::try_from(index.row()).ok().and_then(|i| self.rows.get(i)) else {
+        let Some(row) = usize::try_from(index.row())
+            .ok()
+            .and_then(|i| self.rows.get(i))
+        else {
             return QVariant::default();
         };
         match role {
@@ -164,7 +184,8 @@ impl qobject::FolderTreeModel {
     }
 
     fn sync(mut self: Pin<&mut Self>) {
-        let next: Vec<TreeRow> = crate::with_core(|core| core.tree_rows.clone()).unwrap_or_default();
+        let next: Vec<TreeRow> =
+            crate::with_core(|core| core.tree_rows.clone()).unwrap_or_default();
         let old_len = self.rows.len();
         let new_len = next.len();
         // Rows kept at both ends; only the middle is replaced
@@ -183,7 +204,8 @@ impl qobject::FolderTreeModel {
         let root = QModelIndex::default();
         if old_len - head - tail > 0 {
             unsafe {
-                self.as_mut().begin_remove_rows(&root, head as i32, (old_len - tail - 1) as i32);
+                self.as_mut()
+                    .begin_remove_rows(&root, head as i32, (old_len - tail - 1) as i32);
             }
             self.as_mut().rust_mut().rows.drain(head..old_len - tail);
             unsafe {
@@ -192,7 +214,8 @@ impl qobject::FolderTreeModel {
         }
         if new_len - head - tail > 0 {
             unsafe {
-                self.as_mut().begin_insert_rows(&root, head as i32, (new_len - tail - 1) as i32);
+                self.as_mut()
+                    .begin_insert_rows(&root, head as i32, (new_len - tail - 1) as i32);
             }
             let middle: Vec<TreeRow> = next[head..new_len - tail].to_vec();
             self.as_mut().rust_mut().rows.splice(head..head, middle);
@@ -205,7 +228,8 @@ impl qobject::FolderTreeModel {
         if new_len > 0 {
             let first = self.index(0, 0, &root);
             let last = self.index(new_len as i32 - 1, 0, &root);
-            self.as_mut().data_changed(&first, &last, &QVector::<i32>::default());
+            self.as_mut()
+                .data_changed(&first, &last, &QVector::<i32>::default());
         }
     }
 }

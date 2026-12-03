@@ -13,7 +13,10 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::core::{group_rows, percent_encode_path, CachedPhotos, ChildDirItem, FolderSection, PhotoEntry, RowGrouping};
+use crate::core::{
+    group_rows, percent_encode_path, CachedPhotos, ChildDirItem, FolderSection, PhotoEntry,
+    RowGrouping,
+};
 use crate::model::{join, Aggregate, AGGREGATE_PATH};
 use crate::scan::Listing;
 
@@ -125,13 +128,21 @@ impl Builder {
         let o = &self.options;
         let barren_key = format!(
             "{}|{}|{}|{}|{}|{:?}",
-            o.root_path, o.recursive, o.show_empty_folders, o.show_hidden, o.search_query, o.flattened
+            o.root_path,
+            o.recursive,
+            o.show_empty_folders,
+            o.show_hidden,
+            o.search_query,
+            o.flattened
         );
         if barren_key != state.barren_key {
             state.barren.clear();
             state.barren_key = barren_key;
         }
-        let cache_key = format!("{}|{}|{}|{}", o.root_path, o.search_query, o.show_hidden, o.revision_epoch);
+        let cache_key = format!(
+            "{}|{}|{}|{}",
+            o.root_path, o.search_query, o.show_hidden, o.revision_epoch
+        );
         if cache_key != state.photo_cache_key {
             state.photo_cache.clear();
             state.photo_cache_key = cache_key;
@@ -154,7 +165,11 @@ impl Builder {
         }
         if run.sections.is_empty() {
             let root = o.root_path.clone();
-            let listing = self.listings.get(root.as_str()).cloned().unwrap_or_default();
+            let listing = self
+                .listings
+                .get(root.as_str())
+                .cloned()
+                .unwrap_or_default();
             let child_dirs = run.child_dirs(&root, &listing);
             let mut section = FolderSection {
                 heading: ".:".to_string(),
@@ -169,8 +184,17 @@ impl Builder {
             section.stamp = stamp(&section, &[]);
             run.sections.push(section);
         }
-        let rows = group_rows(&run.sections, run.photos.len(), self.columns, &self.collapsed);
-        let index_of = run.photos.iter().map(|p| (Arc::clone(&p.file_path), p.global_index)).collect();
+        let rows = group_rows(
+            &run.sections,
+            run.photos.len(),
+            self.columns,
+            &self.collapsed,
+        );
+        let index_of = run
+            .photos
+            .iter()
+            .map(|p| (Arc::clone(&p.file_path), p.global_index))
+            .collect();
         Built {
             options: self.options.clone(),
             listing_epoch: self.listing_epoch,
@@ -214,7 +238,11 @@ impl Run<'_> {
         if !self.query.is_empty() {
             let name_lc = name.to_lowercase();
             let folder_lc = rel_folder.to_lowercase();
-            if !self.query.split_whitespace().all(|word| name_lc.contains(word) || folder_lc.contains(word)) {
+            if !self
+                .query
+                .split_whitespace()
+                .all(|word| name_lc.contains(word) || folder_lc.contains(word))
+            {
                 return None;
             }
         }
@@ -236,7 +264,12 @@ impl Run<'_> {
 
     /// The shown images of `dir` with names relative to `base`, from the cache
     /// while its listing is unchanged: reusing them is a matter of reference counts
-    fn dir_photos(&mut self, dir: &str, base: &str, listing: &Arc<Listing>) -> Arc<Vec<PhotoEntry>> {
+    fn dir_photos(
+        &mut self,
+        dir: &str,
+        base: &str,
+        listing: &Arc<Listing>,
+    ) -> Arc<Vec<PhotoEntry>> {
         if let Some(cached) = self.state.photo_cache.get(dir) {
             if Arc::ptr_eq(&cached.listing, listing) && cached.base == base {
                 self.gathered.push(cached.id);
@@ -260,7 +293,12 @@ impl Run<'_> {
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         self.state.photo_cache.insert(
             dir.to_string(),
-            CachedPhotos { listing: Arc::clone(listing), base: base.to_string(), entries: Arc::clone(&entries), id },
+            CachedPhotos {
+                listing: Arc::clone(listing),
+                base: base.to_string(),
+                entries: Arc::clone(&entries),
+                id,
+            },
         );
         self.gathered.push(id);
         entries
@@ -268,7 +306,14 @@ impl Run<'_> {
 
     /// The images of `dir`, and of everything below it when `deep`. Names are
     /// shown relative to `base`. Returns true while parts are still loading.
-    fn gather(&mut self, dir: &str, base: &str, deep: bool, seen: &mut HashSet<String>, into: &mut Vec<usize>) -> bool {
+    fn gather(
+        &mut self,
+        dir: &str,
+        base: &str,
+        deep: bool,
+        seen: &mut HashSet<String>,
+        into: &mut Vec<usize>,
+    ) -> bool {
         let Some(listing) = self.listing(dir) else {
             return true;
         };
@@ -322,7 +367,10 @@ impl Run<'_> {
         let show_empty = o.show_empty_folders && o.search_query.trim().is_empty();
         let listing = self.listing(dir);
         let listed = listing.is_some();
-        let child_dirs = listing.as_ref().map(|l| self.child_dirs(dir, l)).unwrap_or_default();
+        let child_dirs = listing
+            .as_ref()
+            .map(|l| self.child_dirs(dir, l))
+            .unwrap_or_default();
 
         let mut photos = Vec::new();
         self.gathered.clear();
@@ -333,7 +381,11 @@ impl Run<'_> {
         // listed until they turn out to hold images: in a tree like the home folder
         // most of tens of thousands of folders hold none. The prime folder's header
         // and the status bar show that a scan is still going.
-        let include = !photos.is_empty() || (loading && is_root) || flattened || show_empty || (!recursive && is_root);
+        let include = !photos.is_empty()
+            || (loading && is_root)
+            || flattened
+            || show_empty
+            || (!recursive && is_root);
         if include {
             let rel = self.rel_path(dir);
             let section = FolderSection {
@@ -343,7 +395,11 @@ impl Run<'_> {
                 is_flattened: flattened,
                 is_loading: loading,
                 photo_indices: photos,
-                child_dirs: if flattened { Vec::new() } else { child_dirs.clone() },
+                child_dirs: if flattened {
+                    Vec::new()
+                } else {
+                    child_dirs.clone()
+                },
                 stamp: 0,
             };
             self.sections.push(section);
@@ -362,7 +418,10 @@ impl Run<'_> {
                 children_shown.push(produced);
             }
         } else {
-            children_loading = child_dirs.iter().map(|c| !self.b.listings.contains_key(c.path.as_str())).collect();
+            children_loading = child_dirs
+                .iter()
+                .map(|c| !self.b.listings.contains_key(c.path.as_str()))
+                .collect();
             children_shown = vec![false; child_dirs.len()];
         }
         if let Some(i) = shown {
@@ -410,19 +469,26 @@ impl Run<'_> {
             loading |= self.gather(folder, &root, spec.recursive, &mut seen, &mut photos);
         }
         for path in &spec.photos {
-            let (Some(dir), Some(name)) = (Path::new(path).parent(), Path::new(path).file_name()) else {
+            let (Some(dir), Some(name)) = (Path::new(path).parent(), Path::new(path).file_name())
+            else {
                 continue;
             };
             if seen.insert(path.clone()) && Path::new(path).exists() {
                 let name = name.to_string_lossy().to_string();
-                if let Some(mut entry) = self.photo_entry(&dir.to_string_lossy(), &name, name.clone()) {
+                if let Some(mut entry) =
+                    self.photo_entry(&dir.to_string_lossy(), &name, name.clone())
+                {
                     entry.global_index = self.photos.len();
                     photos.push(entry.global_index);
                     self.photos.push(entry);
                 }
             }
         }
-        let depth = if spec.recursive { "with subfolders" } else { "direct images" };
+        let depth = if spec.recursive {
+            "with subfolders"
+        } else {
+            "direct images"
+        };
         let mut parts = Vec::new();
         if !spec.folders.is_empty() {
             parts.push(format!("{} folder(s), {depth}", spec.folders.len()));

@@ -1,8 +1,11 @@
 [package]
 name = "panopticon_core"
-version = "0.0.0"
+version = "0.0.1"
 edition = "2021"
 description = "M3ga Panopticon: a recursive photo overview and pixel-exact viewer for KDE (Rust core)"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/Megaguy32/m3ga-panopticon"
+publish = false
 
 # The Rust core is a static library linked into the KDE application that
 # CMake builds (see CMakeLists.txt); `cargo test` runs its unit tests.

@@ -89,7 +89,10 @@ pub struct Scanner {
 impl Scanner {
     /// Starts the workers; each result is handed to `deliver`, which returns
     /// false once results are no longer wanted at all
-    pub fn new(exts: HashSet<String>, deliver: impl Fn(ScanResult) -> bool + Send + Sync + 'static) -> Self {
+    pub fn new(
+        exts: HashSet<String>,
+        deliver: impl Fn(ScanResult) -> bool + Send + Sync + 'static,
+    ) -> Self {
         let queue = Arc::new(Queue {
             jobs: Mutex::new(VecDeque::new()),
             ready: Condvar::new(),
@@ -103,43 +106,45 @@ impl Scanner {
             let deliver = Arc::clone(&deliver);
             // Workers are detached: one stuck on a dead network share must not
             // keep the application from quitting.
-            let spawned = thread::Builder::new().name("pano-scan".into()).spawn(move || {
-                crate::priority::give_way(crate::priority::SCANNING);
-                loop {
-                    let (path, generation) = {
-                        let Ok(mut jobs) = queue.jobs.lock() else {
-                            return;
-                        };
-                        loop {
-                            if let Some(job) = jobs.pop_front() {
-                                break job;
-                            }
-                            let Ok(woken) = queue.ready.wait(jobs) else {
+            let spawned = thread::Builder::new()
+                .name("pano-scan".into())
+                .spawn(move || {
+                    crate::priority::give_way(crate::priority::SCANNING);
+                    loop {
+                        let (path, generation) = {
+                            let Ok(mut jobs) = queue.jobs.lock() else {
                                 return;
                             };
-                            jobs = woken;
+                            loop {
+                                if let Some(job) = jobs.pop_front() {
+                                    break job;
+                                }
+                                let Ok(woken) = queue.ready.wait(jobs) else {
+                                    return;
+                                };
+                                jobs = woken;
+                            }
+                        };
+                        let wanted = || queue.generation.load(Ordering::Relaxed) == generation;
+                        if !wanted() {
+                            continue;
                         }
-                    };
-                    let wanted = || queue.generation.load(Ordering::Relaxed) == generation;
-                    if !wanted() {
-                        continue;
+                        let send = |listing: Listing, done| {
+                            deliver(ScanResult {
+                                path: path.clone(),
+                                generation,
+                                listing,
+                                done,
+                            })
+                        };
+                        let listing = list_directory(Path::new(&path), &exts, |partial| {
+                            wanted() && send(partial.clone(), false)
+                        });
+                        if wanted() && !send(listing, true) {
+                            return;
+                        }
                     }
-                    let send = |listing: Listing, done| {
-                        deliver(ScanResult {
-                            path: path.clone(),
-                            generation,
-                            listing,
-                            done,
-                        })
-                    };
-                    let listing = list_directory(Path::new(&path), &exts, |partial| {
-                        wanted() && send(partial.clone(), false)
-                    });
-                    if wanted() && !send(listing, true) {
-                        return;
-                    }
-                }
-            });
+                });
             if let Err(error) = spawned {
                 eprintln!("could not start a folder scanner: {error}");
             }
