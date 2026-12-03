@@ -73,7 +73,7 @@ PhotoGrid::PhotoGrid(QQuickItem *parent) : QQuickItem(parent) {
     m_wheelSettle.setSingleShot(true);
     m_wheelSettle.setInterval(160);
     connect(&m_wheelSettle, &QTimer::timeout, this, &PhotoGrid::finishZoom);
-    m_memoryWatch.setInterval(1500);
+    m_memoryWatch.setInterval(1000);
     connect(&m_memoryWatch, &QTimer::timeout, this, &PhotoGrid::relieveMemory);
     m_memoryWatch.start();
     connect(this, &PhotoGrid::colorsChanged, this, [this] { update(); });
@@ -81,11 +81,11 @@ PhotoGrid::PhotoGrid(QQuickItem *parent) : QQuickItem(parent) {
 }
 
 void PhotoGrid::relieveMemory() {
-    if (!m_ctrl || !memory::low()) {
+    if (!m_ctrl || (!memory::low() && memory::excess(true) == 0)) {
         return;
     }
-    PANO_PROFILE("grid: release thumbnails (memory short)");
-    m_ctrl->trimThumbnailCache(); // the cache lets go of its least recently used half
+    PANO_PROFILE("grid: release thumbnails (memory short or over budget)");
+    m_ctrl->trimThumbnailCache(); // the cache lets go of its least recently used, as many as it must
     m_releaseFar = true;          // and the cards of what is far from the view
     update();
     malloc_trim(0);
@@ -568,7 +568,7 @@ void PhotoGrid::prefetch() {
             sec.requested = 0;
         }
     }
-    if (memory::low()) {
+    if (memory::tight()) {
         return;
     }
     const qreal centre = m_position + height() / 2;
@@ -675,7 +675,7 @@ QSGNode *PhotoGrid::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
 
     // Cards a screen either side of the view are made ready (picture, name) while the view is
     // still, so that scrolling finds them complete and the whole next screen appears at once
-    if (m_motion.isValid() && m_motion.elapsed() > 200 && !memory::low()) {
+    if (m_motion.isValid() && m_motion.elapsed() > 200 && !memory::tight()) {
         const qreal wideTop = m_position - 1.5 * height();
         const qreal wideBottom = m_position + 2.5 * height();
         QVector<std::pair<qreal, CardDraw>> warm;

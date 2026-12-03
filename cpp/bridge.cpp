@@ -171,9 +171,11 @@ struct ThumbLruCache {
         }
     }
 
-    // Lets go of the least recently used half
+    // Lets go of the least recently used half when the system is short of memory, or
+    // as much as the program is over its budget by
     void trimLocked() {
-        const qsizetype keep = bytes / 2;
+        const qsizetype shed = memory::low() ? bytes / 2 : qsizetype(memory::excess(true));
+        const qsizetype keep = std::max<qsizetype>(0, bytes - shed);
         while (bytes > keep && items.size() > 1) {
             auto last = std::prev(items.end());
             bytes -= last->second.bytes();
