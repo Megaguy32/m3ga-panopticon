@@ -18,8 +18,8 @@
 
 namespace {
 
-constexpr int kNewTexturesPerFrame = 14;
-constexpr int kNewTextsPerFrame = 60;
+constexpr int kWarmTexturesPerFrame = 14; // cards outside the view; those in view are never held back
+constexpr int kWarmTextsPerFrame = 60;
 constexpr int kKeepDetails = 1600;
 
 using Vertex = QSGGeometry::ColoredPoint2D;
@@ -154,6 +154,63 @@ CardLayer::Detail *CardLayer::detailFor(const QString &key) {
     return d;
 }
 
+CardLayer::Detail *CardLayer::ready(const CardDraw &card, const CardStyle &style, bool limited, int &textures,
+                                    int &texts, bool &more) {
+    Detail *d = detailFor(card.thumbKey.isEmpty() ? card.name : card.thumbKey);
+    d->lastUsed = m_frame;
+    // The picture
+    if (!d->texture && !card.thumbKey.isEmpty()) {
+        if (!limited || textures < kWarmTexturesPerFrame) {
+            QSize size;
+            if (QSGTexture *t = m_thumbs->makeTexture(card.thumbPath, style.thumbDim, m_window, &size)) {
+                d->texture = t;
+                d->textureSize = size;
+                d->image->setTexture(t);
+                d->image->setOwnsTexture(false);
+                ++textures;
+            } else {
+                m_thumbs->request(card.thumbPath, style.thumbDim, card.priority);
+            }
+        } else {
+            more = true;
+        }
+    }
+    // The name
+    if (style.captionRoom > 0 && !card.name.isEmpty()) {
+        const bool bold = card.selected || card.current;
+        const qreal textWidth = style.restCard - 2 * style.margin;
+        const QString key = card.name + QLatin1Char('|') + (bold ? 'b' : 'n') + QString::number(int(textWidth));
+        if (d->text && d->textKey != key) {
+            delete d->text;
+            d->text = nullptr;
+        }
+        if (!d->text && (!limited || texts < kWarmTextsPerFrame)) {
+            QFont font = style.font;
+            font.setBold(bold);
+            const QFontMetricsF fm(font);
+            const QString shown = fm.elidedText(card.name, Qt::ElideMiddle, textWidth);
+            QTextLayout layout(shown, font);
+            layout.beginLayout();
+            QTextLine line = layout.createLine();
+            line.setLineWidth(textWidth);
+            const qreal x = style.margin + (textWidth - line.naturalTextWidth()) / 2;
+            const qreal y = style.restCard + (style.restCaption - fm.height()) / 2;
+            line.setPosition(QPointF(x, y));
+            layout.endLayout();
+            d->text = m_window->createTextNode();
+            d->text->setFlag(QSGNode::OwnedByParent, false);
+            d->text->setColor(style.text);
+            d->text->setRenderType(QSGTextNode::QtRendering);
+            d->text->addTextLayout(QPointF(0, 0), &layout);
+            d->textKey = key;
+            ++texts;
+        } else if (!d->text) {
+            more = true;
+        }
+    }
+    return d;
+}
+
 bool CardLayer::update(const QVector<CardDraw> &cards, const CardStyle &style, qreal scroll) {
     PANO_PROFILE("cards: build scene graph");
     ++m_frame;
@@ -175,13 +232,19 @@ bool CardLayer::update(const QVector<CardDraw> &cards, const CardStyle &style, q
     QVector<Vertex> badges;
     back.reserve(cards.size() * 180);
     bool more = false;
-    int newTextures = 0;
-    int newTexts = 0;
+    int warmTextures = 0;
+    int warmTexts = 0;
     const qreal radius = style.cornerRadius;
     const QColor wellColor(0x16, 0x18, 0x1d);
 
     for (const CardDraw &card : cards) {
         const QRectF r = card.rect;
+        if (card.warm) {
+            if (card.detail > 0 && !card.thumbKey.isEmpty()) {
+                ready(card, style, true, warmTextures, warmTexts, more);
+            }
+            continue;
+        }
         // Frame: border, fill, and the well the picture sits in
         const QColor fill = card.selected ? mix(style.background, style.highlight, 0.24)
                                           : (card.hovered ? style.alternate : style.background);
@@ -200,27 +263,10 @@ bool CardLayer::update(const QVector<CardDraw> &cards, const CardStyle &style, q
         if (card.detail <= 0 || (card.thumbKey.isEmpty() && card.name.isEmpty())) {
             continue;
         }
-        Detail *d = detailFor(card.thumbKey.isEmpty() ? card.name : card.thumbKey);
-        d->lastUsed = m_frame;
+        Detail *d = ready(card, style, false, warmTextures, warmTexts, more);
         d->opacity->setOpacity(card.detail);
 
         // The picture
-        if (!d->texture && !card.thumbKey.isEmpty()) {
-            if (newTextures < kNewTexturesPerFrame) {
-                QSize size;
-                if (QSGTexture *t = m_thumbs->makeTexture(card.thumbPath, style.thumbDim, m_window, &size)) {
-                    d->texture = t;
-                    d->textureSize = size;
-                    d->image->setTexture(t);
-                    d->image->setOwnsTexture(false);
-                    ++newTextures;
-                } else {
-                    m_thumbs->request(card.thumbPath, style.thumbDim, card.priority);
-                }
-            } else {
-                more = true;
-            }
-        }
         if (d->texture) {
             const QRectF area = well.adjusted(2, 2, -2, -2);
             const QSizeF fit = QSizeF(d->textureSize).scaled(area.size(), Qt::KeepAspectRatio);
@@ -241,36 +287,6 @@ bool CardLayer::update(const QVector<CardDraw> &cards, const CardStyle &style, q
 
         // The name
         if (style.captionRoom > 0 && !card.name.isEmpty()) {
-            const bool bold = card.selected || card.current;
-            const qreal textWidth = style.restCard - 2 * style.margin;
-            const QString key = card.name + QLatin1Char('|') + (bold ? 'b' : 'n') + QString::number(int(textWidth));
-            if (d->text && d->textKey != key) {
-                delete d->text;
-                d->text = nullptr;
-            }
-            if (!d->text && newTexts < kNewTextsPerFrame) {
-                QFont font = style.font;
-                font.setBold(bold);
-                const QFontMetricsF fm(font);
-                const QString shown = fm.elidedText(card.name, Qt::ElideMiddle, textWidth);
-                QTextLayout layout(shown, font);
-                layout.beginLayout();
-                QTextLine line = layout.createLine();
-                line.setLineWidth(textWidth);
-                const qreal x = style.margin + (textWidth - line.naturalTextWidth()) / 2;
-                const qreal y = style.restCard + (style.restCaption - fm.height()) / 2;
-                line.setPosition(QPointF(x, y));
-                layout.endLayout();
-                d->text = m_window->createTextNode();
-                d->text->setFlag(QSGNode::OwnedByParent, false);
-                d->text->setColor(style.text);
-                d->text->setRenderType(QSGTextNode::QtRendering);
-                d->text->addTextLayout(QPointF(0, 0), &layout);
-                d->textKey = key;
-                ++newTexts;
-            } else if (!d->text) {
-                more = true;
-            }
             if (d->text) {
                 QMatrix4x4 tm;
                 tm.translate(float(r.left()), float(r.top()));

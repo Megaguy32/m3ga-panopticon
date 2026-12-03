@@ -412,6 +412,8 @@ void PhotoGrid::reload() {
         s.sectionIndex = update.section_indices[k];
         s.first = first;
         s.count = update.counts[k];
+        // Folding keeps the photos (the stamp does not change): it only hides or shows them
+        s.collapsed = update.collapsed[k];
         next.append(std::move(s));
     }
     m_sections = std::move(next);
@@ -493,7 +495,9 @@ void PhotoGrid::stream() {
         if (section.loaded || section.count == 0) {
             continue;
         }
-        if (budget.elapsed() >= 3) {
+        // What is in view, or a screen either side, is loaded whole; the rest in slices
+        const bool near = section.end >= top - view && section.headerY <= bottom + view;
+        if (!near && budget.elapsed() >= 3) {
             more = true;
             break;
         }
@@ -665,6 +669,45 @@ QSGNode *PhotoGrid::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
                 card.badge = (card.selected || card.hovered) && m_m.cell >= 70;
             }
             cards.append(card);
+        }
+    }
+
+    // Cards a screen either side of the view are made ready (picture, name) while the view is
+    // still, so that scrolling finds them complete and the whole next screen appears at once
+    if (m_motion.isValid() && m_motion.elapsed() > 200 && !memory::low()) {
+        const qreal wideTop = m_position - 1.5 * height();
+        const qreal wideBottom = m_position + 2.5 * height();
+        QVector<std::pair<qreal, CardDraw>> warm;
+        for (int s = std::max(0, sectionAt(wideTop)); s < m_sections.size() && warm.size() < 400; ++s) {
+            const Section &sec = m_sections[s];
+            if (sec.headerY > wideBottom) {
+                break;
+            }
+            if (sec.end < wideTop || sec.collapsed || sec.count == 0 || !sec.loaded) {
+                continue;
+            }
+            const int firstRow = std::max(0, int(std::floor((wideTop - sec.photosY) / m_m.rowHeight)));
+            const int lastRow = int(std::ceil((wideBottom - sec.photosY) / m_m.rowHeight));
+            const int last = std::min(std::min<int>(sec.count, sec.photos.size()), (lastRow + 1) * columns);
+            for (int i = firstRow * columns; i < last; ++i) {
+                const qreal y = std::round(sec.photosY + (i / columns) * m_m.rowHeight);
+                if (y + m_m.cardHeight >= top && y <= bottom) {
+                    continue; // in view: drawn above
+                }
+                CardDraw card;
+                card.warm = true;
+                card.detail = 1;
+                card.rect = QRectF(std::round((i % columns) * step), y, m_m.cardSize, m_m.cardHeight);
+                card.name = sec.photos[i].name;
+                card.thumbKey = sec.photos[i].thumb;
+                card.thumbPath = sec.photos[i].path;
+                card.priority = 1'500'000 - int(std::min<qreal>(1'000'000, std::abs(y - centre)));
+                warm.append({std::abs(y - centre), card});
+            }
+        }
+        std::sort(warm.begin(), warm.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+        for (int i = 0; i < warm.size() && i < 400; ++i) {
+            cards.append(warm[i].second);
         }
     }
 
@@ -942,7 +985,7 @@ void PhotoGrid::place() {
     const QVector<int> freshHeaders = assign(m_headers, m_headerDelegate, wantedHeaders, true,
         [&](int k) {
             const Section &s = m_sections[headerSections[k]];
-            return quint64(qHashMulti(1, s.stamp, s.sectionIndex)) | 1;
+            return quint64(qHashMulti(1, s.stamp, s.sectionIndex, s.collapsed)) | 1;
         },
         [&](QQuickItem *item, int k) { fillHeader(item, m_sections[headerSections[k]]); });
     for (int k : freshHeaders) {

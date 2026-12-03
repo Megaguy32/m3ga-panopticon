@@ -67,10 +67,11 @@ pub(crate) fn grid_sections(core: &AppCore) -> Vec<GridSection> {
 
 /// A shown folder's content: what its header says and which photos it shows,
 /// leaving out where it sits (its photos' global numbers follow from that)
-fn section_stamp(core: &AppCore, sec: &FolderSection) -> u64 {
-    // Computed by the build; whether it is collapsed is the view's
-    let collapsed = core.collapsed_folders.contains(&sec.folder_path);
-    sec.stamp ^ if collapsed { 0x9e37_79b9_7f4a_7c15 } else { 0 }
+fn section_stamp(_core: &AppCore, sec: &FolderSection) -> u64 {
+    // Computed by the build. Whether the folder is collapsed is left out on purpose:
+    // folding and unfolding changes nothing about what the folder holds, so the grid
+    // keeps its photos and only hides or shows them.
+    sec.stamp
 }
 
 pub(crate) fn grid_update(core: &AppCore, known: &[u64]) -> GridUpdate {
@@ -80,6 +81,7 @@ pub(crate) fn grid_update(core: &AppCore, known: &[u64]) -> GridUpdate {
         first_indices: Vec::new(),
         section_indices: Vec::new(),
         counts: Vec::new(),
+        collapsed: Vec::new(),
         changed: Vec::new(),
     };
     let mut sent = HashSet::new();
@@ -96,6 +98,7 @@ pub(crate) fn grid_update(core: &AppCore, known: &[u64]) -> GridUpdate {
         update.first_indices.push(sec.photo_indices.first().map_or(0, |&i| i as i32));
         update.section_indices.push(*section_index as i32);
         update.counts.push(if collapsed { 0 } else { sec.photo_indices.len() as i32 });
+        update.collapsed.push(collapsed);
         if known.contains(&stamp) || !sent.insert(stamp) {
             continue;
         }
@@ -125,20 +128,18 @@ pub(crate) fn grid_photos(core: &AppCore, section_index: i32, stamp: u64) -> Gri
     let Some(sec) = section.filter(|s| section_stamp(core, s) == stamp) else {
         return GridPhotos { current: false, photos: Vec::new() };
     };
-    let photos = if core.collapsed_folders.contains(&sec.folder_path) {
-        Vec::new()
-    } else {
-        sec.photo_indices
-            .iter()
-            .filter_map(|&i| core.photos.get(i))
-            .map(|p| GridPhoto {
-                index: p.global_index as i32,
-                name: QString::from(&*p.file_name),
-                path: QString::from(&*p.file_path),
-                thumb: QString::from(&*p.thumb_url),
-            })
-            .collect()
-    };
+    // Always the photos, folded or not: the grid keeps them for when it unfolds
+    let photos = sec
+        .photo_indices
+        .iter()
+        .filter_map(|&i| core.photos.get(i))
+        .map(|p| GridPhoto {
+            index: p.global_index as i32,
+            name: QString::from(&*p.file_name),
+            path: QString::from(&*p.file_path),
+            thumb: QString::from(&*p.thumb_url),
+        })
+        .collect();
     GridPhotos { current: true, photos }
 }
 
@@ -152,6 +153,7 @@ pub(crate) fn grid_signature(core: &AppCore) -> u64 {
             if let Some(sec) = core.sections.get(*section_index) {
                 section_index.hash(&mut hasher);
                 section_stamp(core, sec).hash(&mut hasher);
+                core.collapsed_folders.contains(&sec.folder_path).hash(&mut hasher);
                 sec.photo_indices.first().hash(&mut hasher);
             }
         }

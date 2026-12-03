@@ -721,19 +721,12 @@ impl AppCore {
         self.collapse_return.clear();
         self.cursor = CursorTarget::None;
         self.current_index = -1;
-        if select_file.is_none() && prefer_subpath.is_none() {
-            // A new prime folder takes the prime focus itself, at once; nothing is
-            // picked out from what arrives later
-            self.initial = None;
-            self.cursor = CursorTarget::Folder(0);
-            self.selected_folders = HashSet::from([root.clone()]);
-            self.selection_anchor = self.cursor;
-        } else {
-            self.initial = Some(InitialSelection {
-                file: select_file.map(str::to_string),
-                below: prefer_subpath.map(str::to_string),
-            });
-        }
+        // The first photo (or the one asked for) is selected as soon as it is certain which
+        // that is; Ctrl+Home goes to the prime folder itself
+        self.initial = Some(InitialSelection {
+            file: select_file.map(str::to_string),
+            below: prefer_subpath.map(str::to_string),
+        });
         self.invalidate_listings();
         if self.blocking || self.aggregate.is_some() {
             self.refresh_model();
@@ -2577,8 +2570,7 @@ mod tests {
         assert!(core.sections[0].is_loading);
         wait(&mut core);
         assert_eq!(core.photos.len(), 5);
-        // A new prime folder has the prime focus, whatever arrives
-        assert_eq!(core.cursor, CursorTarget::Folder(0));
+        assert_eq!(core.cursor, CursorTarget::Photo(0));
         assert_eq!(core.total_selected_count(), 1);
 
         let root = core.root_path.clone();
@@ -2690,10 +2682,7 @@ mod tests {
         core.columns = 4;
         core.init_target(Some(root.to_str().unwrap()));
 
-        // A new prime folder has the prime focus; the first photo is one step in
-        assert_eq!(core.cursor, CursorTarget::Folder(0));
-        assert_eq!(core.total_selected_count(), 1);
-        core.select_photo(0);
+        // Initial selection is Photo(0)
         assert_eq!(core.cursor, CursorTarget::Photo(0));
         assert_eq!(core.total_selected_count(), 1);
 

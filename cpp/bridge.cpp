@@ -519,16 +519,18 @@ protected:
             && !m_win->property("modalOpen").toBool() && m_ctrl->handleBreadcrumbKey(key)) {
             return true;
         }
-        // The prime cursor moves only while the main view has the keyboard. Navigating
-        // from the view element itself brings the cursor back.
+        // The cursor keys move the prime cursor, wherever Tab has left the focus: it hands the
+        // keyboard back to the view. Only a slider keeps its arrows.
         if (!m_win->property("modalOpen").toBool() && isCursorKey(key) && !(mods & Qt::AltModifier)
             && !isTyping() && !m_ctrl->treeFocused()) {
             if (m_nav->mainFocused()) {
                 m_nav->clearFocus();
             } else {
                 const QQuickItem *item = m_nav->focusItem();
-                // A slider keeps its arrows; other widgets simply ignore them.
-                return !(item && item->inherits("QQuickSlider"));
+                if (item && item->inherits("QQuickSlider")) {
+                    return false;
+                }
+                m_nav->clearFocus();
             }
         }
         if (m_nav->handleKey(ke)) {

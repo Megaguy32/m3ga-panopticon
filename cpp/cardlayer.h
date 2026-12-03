@@ -36,6 +36,9 @@ struct CardDraw {
     bool badge = false;   // show the + / − selection button
     qreal frame = 1;      // 0..1: how far the empty card has faded in
     qreal detail = 0;     // 0..1: how far its name and picture have faded in
+    // Outside the view: not drawn, only made ready (texture, text) in idle frames, so that
+    // scrolling to it finds it complete
+    bool warm = false;
 };
 
 struct CardStyle {
@@ -68,6 +71,9 @@ public:
 private:
     struct Detail;
     Detail *detailFor(const QString &key);
+    // The card's texture and name text, made if they are not yet. Those of cards outside the
+    // view (limited) are made a few per frame; those in view all at once.
+    Detail *ready(const CardDraw &card, const CardStyle &style, bool limited, int &textures, int &texts, bool &more);
     void clearGroup(QSGNode *group);
     void trim(bool everythingUnused);
 

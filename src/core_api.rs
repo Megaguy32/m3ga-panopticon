@@ -74,6 +74,8 @@ pub mod ffi {
         section_indices: Vec<i32>,
         /// How many photos each shows (none while collapsed)
         counts: Vec<i32>,
+        /// Whether each is folded
+        collapsed: Vec<bool>,
         /// Header data only: photos are fetched per folder with grid_photos
         changed: Vec<GridSection>,
     }
