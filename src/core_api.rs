@@ -145,7 +145,7 @@ pub mod ffi {
         fn refresh_due_ms(core: &AppCore) -> i64;
         fn set_blocking(core: &mut AppCore, blocking: bool);
         fn take_unwatched(core: &mut AppCore, limit: usize) -> QStringList;
-        fn directory_changed(core: &mut AppCore, dir: &QString) -> bool;
+        fn directory_changed(core: &mut AppCore, dir: &QString, gone: bool) -> bool;
         fn file_changed(core: &mut AppCore, path: &QString) -> bool;
 
         // ── Grid geometry
@@ -421,8 +421,8 @@ fn take_unwatched(core: &mut AppCore, limit: usize) -> QStringList {
     string_list(core.take_unwatched(limit))
 }
 
-fn directory_changed(core: &mut AppCore, dir: &QString) -> bool {
-    core.directory_changed(&String::from(dir))
+fn directory_changed(core: &mut AppCore, dir: &QString, gone: bool) -> bool {
+    core.directory_changed(&String::from(dir), gone)
 }
 
 fn file_changed(core: &mut AppCore, path: &QString) -> bool {

@@ -210,11 +210,13 @@ impl Run<'_> {
     /// The entry of one image of `dir`, or None if the search filter hides it
     fn photo_entry(&self, dir: &str, name: &str, shown_as: String) -> Option<PhotoEntry> {
         let rel_folder = self.rel_path(dir);
-        if !self.query.is_empty()
-            && !name.to_lowercase().contains(&self.query)
-            && !rel_folder.to_lowercase().contains(&self.query)
-        {
-            return None;
+        // Every word of the filter must be somewhere in the folder's path or the file's name
+        if !self.query.is_empty() {
+            let name_lc = name.to_lowercase();
+            let folder_lc = rel_folder.to_lowercase();
+            if !self.query.split_whitespace().all(|word| name_lc.contains(word) || folder_lc.contains(word)) {
+                return None;
+            }
         }
         let file_path = join(dir, name);
         let mut encoded = percent_encode_path(&file_path);

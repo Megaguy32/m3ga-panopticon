@@ -489,7 +489,7 @@ private:
     bool m_loading = false;
     FolderWatcher *m_watcher = nullptr;
     QTimer *m_changeDelay = nullptr;
-    QSet<QString> m_changed;
+    QHash<QString, int> m_changed; // path -> FolderWatcher::Kind, as last seen
     KUrlCompletion *m_completion = nullptr;
     QStringList m_recent;
     std::function<QImage(const QString &)> m_thumbnailFn;

@@ -949,11 +949,12 @@ impl AppCore {
     }
 
     /// The watcher saw entries appear or disappear in `dir` (or `dir` itself go).
-    pub fn directory_changed(&mut self, dir: &str) -> bool {
+    /// `gone` was found by whoever noticed (off the interface thread: asking the disk
+    /// here could hold up the keyboard on a slow mount).
+    pub fn directory_changed(&mut self, dir: &str, gone: bool) -> bool {
         if !self.listings.contains_key(dir) {
             return false;
         }
-        let gone = !Path::new(dir).is_dir();
         let seq = self.intake.next_seq();
         self.tell(crate::intake::Msg::Changed { dir: dir.to_string(), gone, seq });
         self.asked.remove(dir);
@@ -2646,7 +2647,7 @@ mod tests {
 
         // A new file shows up once the watcher reports its folder
         fs::write(base.join("c.png"), b"x").unwrap();
-        core.directory_changed(&root);
+        core.directory_changed(&root, false);
         assert_eq!(core.photos.len(), 3);
         let c = format!("{root}/c.png");
         assert!(core.file_changed(&c));
@@ -2655,7 +2656,7 @@ mod tests {
         // Back shows the snapshot, and notices what changed meanwhile
         assert!(core.load_directory(&sub, true, None, None));
         fs::write(base.join("d.png"), b"x").unwrap();
-        core.directory_changed(&root);
+        core.directory_changed(&root, false);
         assert!(core.go_back());
         assert_eq!(core.photos.len(), 4);
 
@@ -2666,6 +2667,50 @@ mod tests {
         assert!(core.deletable_paths().is_empty());
         assert!(core.invert_selection());
         assert!(!core.deletable_paths().is_empty());
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_filter_words_and_the_focus_surviving_a_prime_folder_change() {
+        let base = env::temp_dir().join(format!("panopticon_focus_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("sub")).unwrap();
+        fs::create_dir_all(base.join("other")).unwrap();
+        for f in ["a.png", "sub/holiday_01.png", "sub/holiday_02.png", "other/holiday_03.png"] {
+            fs::write(base.join(f), b"x").unwrap();
+        }
+        let mut core = AppCore::new(HashSet::new());
+        core.blocking = true;
+        core.init_target(Some(base.join("sub").to_str().unwrap()));
+        let wait = |core: &mut AppCore| {
+            for _ in 0..200 {
+                core.take_results();
+                if !core.is_loading() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        wait(&mut core);
+
+        // Focus the second photo, go up: the same photo keeps the focus
+        let wanted = format!("{}/holiday_02.png", core.root_path);
+        let i = core.photo_index(&wanted).unwrap();
+        core.click_photo(i as i32, NavMode::Normal);
+        assert!(core.go_up_directory());
+        wait(&mut core);
+        let at = core.current_photo().map(|p| p.file_path.to_string());
+        assert_eq!(at.as_deref(), Some(wanted.as_str()));
+
+        // Words of a filter may fall on the folder and the file name
+        core.set_search_query("holiday 03");
+        wait(&mut core);
+        assert_eq!(core.photos.len(), 1);
+        core.set_search_query("sub 02");
+        wait(&mut core);
+        assert_eq!(core.photos.len(), 1);
+        core.set_search_query("");
 
         let _ = fs::remove_dir_all(&base);
     }

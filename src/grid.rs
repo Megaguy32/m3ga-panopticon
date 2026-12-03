@@ -222,7 +222,7 @@ mod tests {
 
         std::fs::write(dir.join("a/deep/deeper/y.png"), b"y").unwrap();
         let deeper = dir.join("a/deep/deeper").to_string_lossy().to_string();
-        core.directory_changed(&deeper);
+        core.directory_changed(&deeper, false);
         core.refresh_model();
         assert!(
             core.sections.iter().any(|s| s.folder_path == deeper && s.photo_indices.len() == 1),

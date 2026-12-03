@@ -98,6 +98,8 @@ public:
     void setDropPath(const QString &path);
 
     // ── For QML ────────────────────────────────────────────────────────────
+    // Where the focused item's top is in the view (-1 if it is not in view)
+    Q_INVOKABLE qreal cursorViewTop() const;
     Q_INVOKABLE void startGesture(qreal anchorY);
     Q_INVOKABLE void finishZoom();
     Q_INVOKABLE void finishImageZoom();
@@ -374,6 +376,10 @@ private:
     qreal m_target = 0;
     bool m_following = false;
     bool m_cameraHeld = false;
+    // Where the focused item last sat in the view, and, after a prime-folder change, where
+    // the new focus is to be put once it appears (-1: nowhere)
+    qreal m_cursorViewY = -1;
+    qreal m_carryViewY = -1;
     Momentum m_momentum;
     QElapsedTimer m_clock;
     qint64 m_lastFrame = -1;

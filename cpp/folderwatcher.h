@@ -23,12 +23,15 @@ public:
     explicit FolderWatcher(QObject *parent = nullptr);
     ~FolderWatcher() override;
 
+    enum Kind { File, Folder, Gone };
+
     void add(const QStringList &dirs);
     void remove(const QString &dir);
 
 signals:
     // Something in a watched folder appeared, changed or went (or the folder did)
-    void changed(const QString &path);
+    // `kind` was read from the disk on the watcher's thread: a file, a folder, or gone.
+    void changed(const QString &path, int kind);
 
 private:
     QThread m_thread;

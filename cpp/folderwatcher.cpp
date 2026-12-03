@@ -4,6 +4,8 @@
 
 #include <KDirWatch>
 
+#include <QFileInfo>
+
 FolderWatcher::FolderWatcher(QObject *parent) : QObject(parent) {
     m_thread.setObjectName(QStringLiteral("pano-watch"));
     m_context = new QObject;
@@ -13,9 +15,13 @@ FolderWatcher::FolderWatcher(QObject *parent) : QObject(parent) {
         priority::giveWay(priority::Watching);
         m_watch = new KDirWatch(m_context);
         // Emitted on the watcher's thread; queued to receivers on others
-        connect(m_watch, &KDirWatch::dirty, this, &FolderWatcher::changed, Qt::DirectConnection);
-        connect(m_watch, &KDirWatch::created, this, &FolderWatcher::changed, Qt::DirectConnection);
-        connect(m_watch, &KDirWatch::deleted, this, &FolderWatcher::changed, Qt::DirectConnection);
+        auto report = [this](const QString &path) {
+            const QFileInfo info(path);
+            emit changed(path, info.isFile() ? File : info.isDir() ? Folder : Gone);
+        };
+        connect(m_watch, &KDirWatch::dirty, this, report, Qt::DirectConnection);
+        connect(m_watch, &KDirWatch::created, this, report, Qt::DirectConnection);
+        connect(m_watch, &KDirWatch::deleted, this, report, Qt::DirectConnection);
     }, Qt::QueuedConnection);
 }
 

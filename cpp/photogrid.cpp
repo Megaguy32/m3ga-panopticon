@@ -181,6 +181,7 @@ void PhotoGrid::setController(QObject *object) {
     });
     connect(ctrl, &BridgeController::rootPathChanged, this, [this] {
         stopMotion();
+        m_carryViewY = m_cursorViewY; // the focused item stays where the eye last found it
         reload();
         m_position = 0;
         m_content->setY(0);
@@ -784,6 +785,14 @@ void PhotoGrid::mouseDoubleClickEvent(QMouseEvent *event) {
     }
 }
 
+qreal PhotoGrid::cursorViewTop() const {
+    const QRectF cursor = cursorRect();
+    if (cursor.isNull() || cursor.bottom() <= m_position || cursor.top() >= m_position + height()) {
+        return -1;
+    }
+    return cursor.top() - m_position;
+}
+
 PhotoGrid::Anchor PhotoGrid::currentAnchor() const {
     Anchor anchor;
     if (m_sections.isEmpty() || m_laidWidth < 0) {
@@ -1344,6 +1353,14 @@ void PhotoGrid::showCursor() {
     if (rect.isNull()) {
         return;
     }
+    if (m_carryViewY >= 0) {
+        // The new prime folder kept the focus: the view is anchored to it, where it was on screen
+        const qreal viewY = std::min(m_carryViewY, std::max<qreal>(0, height() - rect.height()));
+        m_carryViewY = -1;
+        stopMotion();
+        jumpTo(rect.top() - viewY);
+        return;
+    }
     const qreal view = height();
     const qreal room = std::max<qreal>(0, std::min(view * 0.18, (view - rect.height()) / 2));
     const qreal base = m_following ? m_target : m_position;
@@ -1372,6 +1389,9 @@ void PhotoGrid::requestFrames() {
 // before anything is laid out or drawn
 void PhotoGrid::onFrame() {
     const qint64 now = m_clock.elapsed();
+    if (const QRectF cursor = cursorRect(); !cursor.isNull() && cursor.bottom() > m_position && cursor.top() < m_position + height()) {
+        m_cursorViewY = std::max<qreal>(0, cursor.top() - m_position);
+    }
     const bool active = m_following || m_momentum.running() || m_zoomAnim.running || m_factorAnim.running || m_banding;
     if (!active) {
         m_lastFrame = -1;
@@ -1430,6 +1450,7 @@ void PhotoGrid::onFrame() {
 
 void PhotoGrid::wheelEvent(QWheelEvent *event) {
     event->accept();
+    m_carryViewY = -1; // the user is steering now
     if (event->modifiers() & Qt::ControlModifier) {
         zoomWheel(event);
         return;

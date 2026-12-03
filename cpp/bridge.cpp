@@ -958,8 +958,8 @@ BridgeController::BridgeController(
     m_changeDelay->setSingleShot(true);
     m_changeDelay->setInterval(250);
     connect(m_changeDelay, &QTimer::timeout, this, &BridgeController::applyWatchedChanges);
-    auto note = [this](const QString &path) {
-        m_changed.insert(path);
+    auto note = [this](const QString &path, int kind) {
+        m_changed.insert(path, kind);
         if (!m_changeDelay->isActive()) {
             m_changeDelay->start();
         }
@@ -1061,30 +1061,33 @@ void BridgeController::collectListings() {
 }
 
 void BridgeController::applyWatchedChanges() {
-    const QSet<QString> changed = std::exchange(m_changed, {});
-    QSet<QString> directories;
+    // What each path is was read on the watcher's thread: asking the disk here, on a slow
+    // mount, would hold up the keyboard
+    const QHash<QString, int> changed = std::exchange(m_changed, {});
+    QHash<QString, bool> directories; // folder -> gone
     bool changedAny = false;
-    for (const QString &path : changed) {
-        const QFileInfo info(path);
-        if (info.isFile()) {
+    for (auto it = changed.cbegin(); it != changed.cend(); ++it) {
+        const QString &path = it.key();
+        const int kind = it.value();
+        const QString parent = path.left(std::max<qsizetype>(path.lastIndexOf(QLatin1Char('/')), 1));
+        if (kind == FolderWatcher::File) {
             // Rewritten in place: its thumbnail is stale.
-            const QByteArray utf8 = path.toUtf8();
             if (m_clearThumbsFn) {
                 m_clearThumbsFn();
             }
             changedAny |= rcore::file_changed(*m_core, path);
-            directories.insert(info.path());
+            directories.insert(parent, false);
         } else {
-            directories.insert(path);
-            if (!info.exists()) {
-                directories.insert(info.path());
+            directories.insert(path, kind == FolderWatcher::Gone);
+            if (kind == FolderWatcher::Gone) {
+                directories.insert(parent, false);
             }
         }
     }
-    for (const QString &dir : std::as_const(directories)) {
-        changedAny |= rcore::directory_changed(*m_core, dir);
-        if (!QFileInfo::exists(dir)) {
-            m_watcher->remove(dir);
+    for (auto it = directories.cbegin(); it != directories.cend(); ++it) {
+        changedAny |= rcore::directory_changed(*m_core, it.key(), it.value());
+        if (it.value()) {
+            m_watcher->remove(it.key());
         }
     }
     if (changedAny) {
