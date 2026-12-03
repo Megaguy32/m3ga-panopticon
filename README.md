@@ -1,12 +1,13 @@
 <p align="center">
-  <img src="icons/hicolor/scalable/apps/io.github.megaguy32.panopticon.svg" width="128" alt="M3ga Panopticon icon">
+  <img src="icons/hicolor/1024x1024/apps/io.github.megaguy32.panopticon.png" width="128" alt="M3ga Panopticon icon">
 </p>
 
 <h1 align="center">M3ga Panopticon</h1>
 
 <p align="center">
-  Every photo under a folder at once, <code>ls -R</code> style, and a pixel-exact viewer.<br>
-  A fast photo overview for KDE Plasma, written in Rust, C++ and Qt Quick with Kirigami.
+  <b>See every photo in every folder at once.</b><br>
+  A recursive, <code>ls -R</code>-style photo overview for KDE Plasma: your whole tree on one scrolling screen,
+  real file-manager operations, and a UI that never makes you wait.
 </p>
 
 <p align="center">
@@ -15,40 +16,69 @@
   <img alt="platform" src="https://img.shields.io/badge/platform-KDE%20Plasma%20%C2%B7%20Linux-1d99f3">
 </p>
 
-![The overview: a folder's photos in sections, the folders panel on the left, the minimap on the right](docs/screenshot-overview.png)
+![Panopticon: City, Family, Holiday/Coast and Holiday/Mountains all in one view, with the folders panel and the minimap](docs/screenshot-panopticon.png)
 
-Open a folder and see **all** of its photos, with every subfolder as a section, in one scrolling view.
-Photos stay loaded for the whole session, so scrolling back is instant, and the interface never waits
-for the disk: not on a 3,000-photo tree, not on `/`, not on a slow USB drive.
+## The Panopticon
 
-## See it
+Other viewers show one folder at a time. Panopticon shows **all of them, together**. Open a folder and every
+subfolder, however deep, becomes a section in one continuous view, with its photos laid out under it, exactly like
+`ls -R` but with pictures. Nothing is hidden behind a click.
 
-**Flicks compound.** Each flick in the same direction speeds the glide up (about ten reach top speed); a flick against it slows it first.
+- **Whole trees, one view.** Scroll through hundreds of folders without opening any of them. The minimap on the right
+  shows every section, row and selection at a glance; drag it, or click to glide there.
+- **Fold, flatten, filter.** Collapse folders (`Alt+'`), flatten a subtree into one section (`Ctrl+Shift+F`), or
+  filter by words in file names and folder paths (`/`); the subfolder chips follow the filter.
+- **Select across folders.** Rubber-band, `Shift`/`Ctrl` click, `Ctrl+A`: a selection can span any number of folders
+  and everything you do next applies to all of it.
+- **Live.** Folders update as files change on disk, and Back returns to where you were, folded as you left it.
 
-![Touchpad flicks compounding through the overview](docs/demo-scroll.gif)
+## Supa smooth
 
-**Filter as you type.** File names, folder paths and subfolder chips all follow the filter.
+The whole design serves one rule: **the interface never waits.** The goal is a steady 120 fps and a keyboard that
+always answers, on a 3,000-photo tree, on `/`, and on a slow USB drive.
 
-![Typing a filter](docs/demo-filter.gif)
+![Compounding touchpad flicks carry the view through the whole tree](docs/demo-scroll.gif)
 
-**Pixel-exact viewer.** Zoom stays locked while you step through photos; `G` toggles a 1 px grid.
+- **No photo is a widget.** The cards are drawn by Qt's scene graph straight from plain data, so the cost per frame
+  does not grow with the number of photos, and a scroll moves a single transform.
+- **A viewport appears as one batch.** The thumbnails you can see are always decoded first (they fill in within about
+  150 ms of a jump, even with thousands of large files queued behind them), and the folders around the view are
+  prepared while it is still.
+- **Instant folders.** Changing folder shows the new folder and its reserved space in the first frame; the rest
+  streams in, nearest the view first. Folding never reloads anything.
+- **Never forgets.** Thumbnails stay loaded for the session, GPU-compressed (BC7, a quarter of the memory), within a
+  memory budget that grows with your RAM, so scrolling back is instant.
+- **Disks cannot stall it.** Reading, decoding, watching and listing run on lower-priority threads that give way to the
+  interface; one slow file or mount cannot freeze the keyboard.
+- **Touchpads that mean it.** Flicks compound: about ten in a row reach a top speed scaled to the size of the view, so
+  crossing a huge tree takes a few flicks, and a flick against the glide slows it first.
+
+## A real file manager, KDE-native
+
+Panopticon does not pretend to manage files; it uses the same KDE machinery as Dolphin, so it behaves like the
+rest of your desktop.
+
+![Selecting photos across a folder, then KDE's rename and properties dialogs](docs/demo-fileops.gif)
+
+- **Drag and drop.** Drag any selection to another application, or onto a folder, a folders-panel entry or a
+  breadcrumb, and you get Dolphin's *Move / Copy / Link* menu (or hold a modifier to choose). Dragging empty space
+  draws a selection box.
+- **Every operation goes through KIO.** Trash and delete with your system's confirmation settings, rename (including
+  enumerating many files at once), create folder, paste and move with conflict handling and progress, properties,
+  *Open with…*, *Show in file manager*, and **undo** through KDE's own undo manager.
+- **Clipboard that other apps understand.** Copy files, copy a path, or copy an image's pixels; cut and paste are
+  Dolphin-compatible.
+- **Fits in.** Kirigami interface in your Breeze theme, shortcuts you can rebind in KDE's usual style, "Open with" from
+  Dolphin, and live updates through `KDirWatch`.
+
+## And a pixel-exact viewer
+
+Press `Enter` on any photo. Zoom is nearest-neighbour and **stays locked as you step through photos**, with a 1 px grid
+and a live colour readout, for sprites, screenshots and anything where every pixel matters.
 
 ![Zooming to 400% with the pixel grid, then stepping to the next photos](docs/demo-viewer.gif)
 
-## Highlights
-
-- **The whole tree at once.** Subfolders become sections with chips; fold, flatten, filter and select across them.
-- **Instant and smooth.** The photo cards are drawn by Qt's scene graph with flat per-frame cost; thumbnails are
-  GPU-compressed (BC7), decoded on background threads, and the ones in view always go first.
-- **Polite with memory.** Thumbnails are kept for the session within a budget that grows with your RAM
-  (15% of a 4 GiB machine, 33% of 16 GiB, at most 70%).
-- **Pixel-exact viewer.** Nearest-neighbour zoom that stays put as you step through photos; a 1 px grid and a live colour readout.
-- **Touchpad that means it.** Kinetic scrolling where repeated flicks compound, so crossing a huge tree takes a few flicks.
-- **A KDE citizen.** Kirigami look, KIO for every file operation (trash, rename, paste, drag between apps),
-  configurable shortcuts, live folders through KDirWatch, "Open with" from Dolphin.
-- **Keyboard first.** Every command has a shortcut; `Alt` shows accelerators for buttons; `/` filters.
-
-The full feature list and every shortcut are in [docs/USAGE.md](docs/USAGE.md).
+![Typing a filter narrows every folder at once](docs/demo-filter.gif)
 
 ## Install
 

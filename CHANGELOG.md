@@ -12,7 +12,8 @@ versions follow [Semantic Versioning](https://semver.org/) (0.x: anything may ch
 - A memory budget that is a power curve of the RAM the program could have (15% at 4 GiB, up to 70%).
 - `/` opens the filter; the filter matches file names, folder paths and subfolder chips.
 - Compounding touchpad flicks: about ten reach top speed; opposing flicks slow the glide first.
-- GPL-3.0-or-later `LICENSE`, `DevJournal.md`, `CONTRIBUTING.md`, a PKGBUILD for Arch Linux, README demos.
+- GPL-3.0-or-later `LICENSE`, `DevJournal.md`, `CONTRIBUTING.md`, a PKGBUILD for Arch Linux, README demos (Breeze Dark).
+- Icon PNGs from 16 to 1024 px alongside the SVG.
 
 ### Changed
 - Thumbnails of the view always decode before background prefetch; quitting drops queued work (4.3 s to 0.2 s on 3,000 large files).
