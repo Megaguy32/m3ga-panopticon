@@ -42,6 +42,7 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
+#include <QBuffer>
 #include <QImageIOHandler>
 #include <QImageReader>
 #include <QKeyEvent>
@@ -208,7 +209,26 @@ struct ThumbLruCache {
 // Thumbnails are reduced with filtering (nearest neighbour would alias badly);
 // small pictures are left alone and enlarged pixel-exactly by the view.
 QImage decode_thumbnail(const QString &filePath, int maxDim) {
-    QImageReader reader(filePath);
+    // Qt takes a lock shared by every image reader in the program while it works out a
+    // file's format, and that includes reading the file's first bytes: on a slow disk one
+    // slow read held up every other decode, and the interface's icons with it. So the file
+    // is read first, with no lock held, and the format is worked out from memory.
+    QByteArray bytes;
+    {
+        QFile file(filePath);
+        constexpr qint64 kWholeFileLimit = 192ll << 20;
+        if (file.size() <= kWholeFileLimit && file.open(QIODevice::ReadOnly)) {
+            bytes = file.readAll();
+        }
+    }
+    QBuffer buffer(&bytes);
+    QImageReader reader;
+    if (bytes.isEmpty()) {
+        reader.setFileName(filePath);
+    } else {
+        buffer.open(QIODevice::ReadOnly);
+        reader.setDevice(&buffer);
+    }
     reader.setAutoTransform(true);
     // Decoding straight to the wanted size is several times faster for JPEG than
     // reading every pixel first (the square bound is the same either way up)

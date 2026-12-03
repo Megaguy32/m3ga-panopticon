@@ -2711,6 +2711,27 @@ mod tests {
         wait(&mut core);
         assert_eq!(core.photos.len(), 1);
         core.set_search_query("");
+        wait(&mut core);
+
+        // Chips follow the filter too: a subfolder stays while its name matches
+        let root = core.root_path.clone();
+        let chips = |core: &AppCore| -> Vec<String> {
+            core.sections
+                .iter()
+                .find(|s| s.folder_path == root)
+                .map(|s| s.child_dirs.iter().map(|c| c.name.to_string()).collect())
+                .unwrap_or_default()
+        };
+        let mut all = chips(&core);
+        all.sort();
+        assert_eq!(all, ["other", "sub"]);
+        core.set_search_query("png"); // matches the images, not the subfolders' names
+        wait(&mut core);
+        assert!(chips(&core).iter().all(|c| ["sub", "other"].contains(&c.as_str())));
+        core.set_search_query("oth");
+        wait(&mut core);
+        assert!(!chips(&core).contains(&"sub".to_string()));
+        core.set_search_query("");
 
         let _ = fs::remove_dir_all(&base);
     }

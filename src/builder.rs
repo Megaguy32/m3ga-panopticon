@@ -351,6 +351,7 @@ impl Run<'_> {
         let shown = include.then(|| self.sections.len() - 1);
         let mut subtree_loading = loading;
         let mut children_loading = Vec::with_capacity(child_dirs.len());
+        let mut children_shown = Vec::with_capacity(child_dirs.len());
         if recursive && !flattened {
             for child in &child_dirs {
                 let (produced, below_loading) = self.build_sections(&child.path);
@@ -358,14 +359,38 @@ impl Run<'_> {
                 // A chip waits on a subfolder that is undetermined: still being read,
                 // and no images found in it so far
                 children_loading.push(below_loading && !produced);
+                children_shown.push(produced);
             }
         } else {
             children_loading = child_dirs.iter().map(|c| !self.b.listings.contains_key(c.path.as_str())).collect();
+            children_shown = vec![false; child_dirs.len()];
         }
         if let Some(i) = shown {
             let section = &mut self.sections[i];
             for (child, loading) in section.child_dirs.iter_mut().zip(&children_loading) {
                 child.loading = *loading;
+            }
+            let shown_below: HashSet<String> = section
+                .child_dirs
+                .iter()
+                .zip(&children_shown)
+                .filter(|(_, shown)| **shown)
+                .map(|(c, _)| c.path.clone())
+                .collect();
+            // The filter applies to the chips as well: a subfolder is offered while every
+            // word of the filter is in its path, or while it has matching images itself.
+            // (Looked into above regardless: what is inside a subfolder may match when
+            // its own name does not.)
+            if !self.query.is_empty() {
+                let words: Vec<&str> = self.query.split_whitespace().collect();
+                let root = &self.b.options.root_path;
+                section.child_dirs.retain(|child| {
+                    let rel = match Path::new(&child.path).strip_prefix(root) {
+                        Ok(rest) => rest.to_string_lossy().to_lowercase(),
+                        Err(_) => child.path.to_lowercase(),
+                    };
+                    shown_below.contains(&child.path) || words.iter().all(|w| rel.contains(w))
+                });
             }
             section.stamp = stamp(section, &gathered);
         }
