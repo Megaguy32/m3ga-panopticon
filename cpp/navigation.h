@@ -86,6 +86,7 @@ private:
     void remember(const Spot &spot);
     void moveFocus(int step);
     void setFocusItem(QQuickItem *item);
+    void followActiveFocus();
     void activate(QQuickItem *item);
 
     QQuickWindow *m_window = nullptr;

@@ -87,6 +87,7 @@ KeyboardNavigator::KeyboardNavigator(BridgeController *controller, QObject *pare
     connect(controller, &BridgeController::focusSearchBarRequested, this, textJump);
     connect(this, &KeyboardNavigator::focusItemChanged, this, &KeyboardNavigator::mainFocusedChanged);
     connect(controller, &BridgeController::treeStateChanged, this, &KeyboardNavigator::mainFocusedChanged);
+    connect(controller, &BridgeController::aggregatesStateChanged, this, &KeyboardNavigator::mainFocusedChanged);
     connect(controller, &BridgeController::pendingPathChanged, this, &KeyboardNavigator::mainFocusedChanged);
 
     // The prime cursor overrides Tab focus: once it moves elsewhere, the focus
@@ -97,7 +98,9 @@ KeyboardNavigator::KeyboardNavigator(BridgeController *controller, QObject *pare
         m_cursor = now;
         if (moved) {
             QTimer::singleShot(0, this, [this] {
-                if (m_focus && !underCursor(m_focus) && m_controller->pendingPath().isEmpty()) {
+                // A field being typed in keeps the keyboard however the cursor moves under the filter
+                const bool typing = m_focus && isTextInput(m_focus) && m_focus->hasActiveFocus();
+                if (m_focus && !typing && !underCursor(m_focus) && m_controller->pendingPath().isEmpty()) {
                     clearFocus();
                 }
             });
@@ -168,10 +171,7 @@ void KeyboardNavigator::collect(
 
     const bool view = flag(item, "navView");
     const bool container = !everyButton && onScreen
-        && (flag(item, "navContainer") || view
-            // Kirigami's top toolbar has no property of ours to mark it with
-            || QByteArrayView(item->metaObject()->className()).startsWith("ToolBarPageHeader")
-            || (!inContainer && item->inherits("QQuickToolBar")));
+        && (flag(item, "navContainer") || view);
     const qsizetype start = out->size();
 
     QList<QQuickItem *> children;
@@ -214,20 +214,23 @@ void KeyboardNavigator::moveFocus(int step) {
         : QStringLiteral("overviewPage");
 
     qsizetype at = stops.indexOf(m_focus.data());
-    const bool inTree = m_focus ? m_focus->objectName() == QStringLiteral("treeListView")
-                                : m_controller->treeFocused();
-    // Tab leaves the folder tree for the main view.
+    const bool inTree = m_focus ? (m_focus->objectName() == QStringLiteral("treeListView")
+                                   || m_focus->objectName() == QStringLiteral("aggregateListView"))
+                                : (m_controller->treeFocused() || m_controller->aggregatesFocused());
+    // Tab leaves the folder tree and the aggregates pane for the main view.
     if (step > 0 && inTree && named(mainView) >= 0) {
         setFocusItem(stops.at(named(mainView)));
         return;
     }
     if (at < 0) {
         // Start from the widget that currently has the keyboard.
-        at = named(m_controller->treeFocused() ? QStringLiteral("treeListView") : mainView);
+        at = named(m_controller->treeFocused()      ? QStringLiteral("treeListView")
+                   : m_controller->aggregatesFocused() ? QStringLiteral("aggregateListView")
+                                                       : mainView);
     }
     // Going forward from the view starts at whatever the cursor is on.
     const bool fromView = !m_focus || m_focus->objectName() == mainView;
-    if (step > 0 && fromView && !m_controller->treeFocused()) {
+    if (step > 0 && fromView && !m_controller->treeFocused() && !m_controller->aggregatesFocused()) {
         for (QQuickItem *stop : std::as_const(stops)) {
             if (stop != m_focus && underCursor(stop)) {
                 setFocusItem(stop);
@@ -256,6 +259,7 @@ void KeyboardNavigator::setFocusItem(QQuickItem *item) {
         m_controller->setTreeFocused(
             name == QStringLiteral("treeListView") || name == QStringLiteral("fileTreeSidebar")
         );
+        m_controller->setAggregatesFocused(name == QStringLiteral("aggregateListView"));
         item->forceActiveFocus(Qt::TabFocusReason);
     }
     m_treeWasFocused = m_controller->treeFocused();
@@ -270,14 +274,40 @@ void KeyboardNavigator::setWindow(QQuickWindow *window) {
     connect(window, &QWindow::heightChanged, this, &KeyboardNavigator::hideAccelerators);
     connect(window, &QWindow::activeChanged, this, &KeyboardNavigator::hideAccelerators);
     connect(window, &QQuickWindow::activeFocusItemChanged, this, &KeyboardNavigator::mainFocusedChanged);
+    connect(window, &QQuickWindow::activeFocusItemChanged, this, &KeyboardNavigator::followActiveFocus);
     emit mainFocusedChanged();
+}
+
+// A text field that takes the keyboard by itself (Ctrl+L, /) becomes the place Tab goes on from;
+// when the keyboard goes back to the view, Tab starts from the view again.
+void KeyboardNavigator::followActiveFocus() {
+    if (m_jumping || !m_window) {
+        return;
+    }
+    QQuickItem *active = m_window->activeFocusItem();
+    if (!active || active == m_focus.data()) {
+        return;
+    }
+    if (isTextInput(active) && !flag(active, "readOnly") && isElement(active)) {
+        if (m_focus) {
+            disconnect(m_focus, &QObject::destroyed, this, nullptr);
+        }
+        m_focus = active;
+        connect(active, &QObject::destroyed, this, &KeyboardNavigator::focusItemChanged);
+        m_controller->setTreeFocused(false);
+        m_treeWasFocused = false;
+        emit focusItemChanged();
+    } else if (m_focus && isTextInput(m_focus) && !m_focus->hasActiveFocus() && !isElement(active)) {
+        clearFocus();
+    }
 }
 
 bool KeyboardNavigator::mainFocused() const {
     if (!m_window) {
         return true;
     }
-    if (m_controller->treeFocused() || !m_controller->pendingPath().isEmpty()) {
+    if (m_controller->treeFocused() || m_controller->aggregatesFocused()
+        || !m_controller->pendingPath().isEmpty()) {
         return false;
     }
     const QQuickItem *active = m_window->activeFocusItem();
@@ -296,6 +326,7 @@ void KeyboardNavigator::focusMain() {
         remember(spot());
     }
     clearFocus();
+    m_controller->setAggregatesFocused(false);
     m_window->setProperty("editingPath", false);
     if (auto *stage = m_window->findChild<QQuickItem *>(QStringLiteral("canvasStage"))) {
         stage->forceActiveFocus();

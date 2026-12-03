@@ -157,9 +157,21 @@ reading ahead pauses; thumbnails in view are never gated. Measured on 3,000 larg
 memory kept creeping (477 to 530 MiB even idle); with a 500 MiB budget it levelled off at 496 MiB.
 
 ### 3.8 The filter
-Every whitespace-separated word must match the lowercased file name or relative folder path. Subfolder chips
-follow the filter: kept while their path matches every word or while the subfolder has matching images.
-`/` and `Ctrl+F` open it.
+The text is read against each photo's path below the prime folder (`Holiday/Coast/coast_01.jpg`), ignoring case,
+in one of three modes: a regular expression (the default; `src/filter.rs`, the Rust `regex` crate, so no
+look-around or back-references), a glob (`*`, `?`, `[abc]`, `[!abc]`; with a wildcard it must match a whole file
+name or path) or fixed text. A pattern that does not parse hides nothing and the field says why, instead of
+emptying the view while the user is mid-type. Subfolder chips follow the filter: kept while their path passes it
+or while the subfolder has matching images. `/` and `Ctrl+F` open it.
+
+The filter belongs to the window, not to a folder: it stays when the prime folder changes (it used to be cleared
+in the core while the field kept its text, so the field lied). Back / Forward snapshots remember the filter they
+were built with and are rebuilt quietly if it differs now.
+
+Keyboard lessons: a click that lands on a header button (collapse, select, a chip) does not take the focus, so a
+filter field that had it kept swallowing the arrow keys; any click outside the field now hands the keyboard back to
+the view. Kirigami's toolbar was also a Tab stop of its own that merely forwarded focus to its first button, so one
+`Tab` appeared to do nothing; it is no longer a stop. Subfolder chips are Tab stops (Enter opens).
 
 ### 3.9 Touchpad momentum
 The model: `cpp/momentum.h`. Release velocity comes from the last 100 ms of samples. The glide decays
@@ -240,6 +252,24 @@ fade in again) and said plainly that the reported failure was not seen.
 `Tab` leaves the arrows working on the prime cursor; a new prime folder keeps the item that had the focus, and
 the view stays anchored to it at the same place on screen even in a very large view.
 
+**Aggregates are session data.** An aggregate is a list of paths and a flag, so the pane that lists them is a
+plain list model held in memory. A first version saved them to a file; that was dropped, because a list this short
+of things this quick to make again is not worth a file to keep in step. The same things aggregated twice are one
+entry.
+
+**The filter builds off the interface thread.** Each keystroke used to rebuild the view on the UI thread: 1-2 s on
+180,000 photos, and the whole of `/` is far more. The change is now handed to the same worker that builds while a
+scan runs; a result made for a filter that has changed since is dropped, so at most one build runs and the last
+keystroke wins. The view shows the previous result until the new one arrives (like any search-as-you-type), and the
+first-photo selection after a filter that empties the selection is made when the result lands.
+
+**Held keys are state, not events.** Panning on every key-repeat event waits for the keyboard's repeat delay and then
+steps at its repeat rate, which looks like a stutter. The viewer now follows the key's press and release and moves
+at a speed ramp while it is down; a press shorter than 180 ms ends with an ease to exactly one step.
+
+**Typing must not eat commands.** A text field used to swallow every key. Now only text editing belongs to it
+(characters, cursor keys, `Ctrl+A/C/V/X/Z/Y`); every other shortcut runs as it does in the view.
+
 ## 6. Mistakes worth remembering
 
 - Added pooling and a recycling cache because they are "standard virtualization". The requirement said
@@ -250,6 +280,10 @@ the view stays anchored to it at the same place on screen even in a very large v
 - Ran the real app with an unhandled flag (`--version`) while testing, which opened a window on the real
   desktop. Test binaries are only run with the isolated settings and a nested compositor, always.
 - Wrote scratch files outside the session's scratch folder. Don't.
+- Made the README demos from a handful of screenshots, which is a slideshow, not a demonstration of smoothness. They
+  are now recordings of the real program at 60 fps: a headless wlroots compositor (`cage`, GPU rendering on a render
+  node, output set to 120 Hz), `wf-recorder`, input from inside the program, trimmed and halved to 60 fps in an
+  animated WebP (the drag-and-drop demo uses real pointer input: a small program on wdotool's wlr virtual-pointer backend, because its one-shot commands release the button when they exit; a GIF cannot go above about 33 fps and browsers slow down short frame delays).
 - Recorded README GIFs by grabbing frames continuously and got blank cards: grabbing every frame starved the
   app's streaming. Recording changes what it records; compare against a run that doesn't.
 

@@ -2,9 +2,11 @@
 extern crate cxx_qt;
 extern crate cxx_qt_lib;
 
+mod aggregates;
 mod builder;
 mod core;
 mod core_api;
+mod filter;
 mod grid;
 mod intake;
 mod model;

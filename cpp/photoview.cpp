@@ -129,6 +129,9 @@ void PhotoView::setController(QObject *object) {
             zoomStep(multiplier > 1 ? 1 : -1, QPointF(width() / 2, height() / 2));
         });
         connect(ctrl, &BridgeController::viewerPanRequested, this, [this](int dx, int dy) { panBy(dx, dy); });
+        connect(ctrl, &BridgeController::viewerPanKey, this,
+                [this](int dx, int dy, int key) { panKeyDown(QPointF(dx, dy), key); });
+        connect(ctrl, &BridgeController::viewerPanKeyReleased, this, &PhotoView::panKeyUp);
     }
     emit controllerChanged();
     changed();
@@ -340,8 +343,101 @@ void PhotoView::requestFrames() {
     }
 }
 
+// ── Held pan keys ────────────────────────────────────────────────────────────
+
+namespace {
+constexpr qreal kPanSpeed = 800;     // px/s while a key is held
+constexpr qreal kPanRamp = 0.040;    // s to get up to speed
+constexpr qreal kPanStop = 0.055;    // s to come to rest after letting go
+constexpr qint64 kTapWindow = 180;   // ms: a press shorter than this is a single step
+constexpr qint64 kTapEase = 140;     // ms to settle on that step
+} // namespace
+
+void PhotoView::panKeyDown(QPointF step, int key) {
+    if (m_panKeys.contains(key)) {
+        return; // the key repeating: it is already moving the view
+    }
+    const qint64 now = m_clock.elapsed();
+    const bool gliding = m_panActive && !m_panSettling && m_panKeys.isEmpty();
+    if (!m_panActive || m_panSettling || gliding) {
+        // A new gesture begins where the view is; a glide in progress carries its speed on
+        m_panPos = m_panApplied = QPointF();
+        m_panStep = QPointF();
+        m_panStart = now;
+        m_panSettling = false;
+        if (!gliding) {
+            m_panVel = QPointF();
+        }
+    }
+    m_panKeys.insert(key, step);
+    m_panStep += step;
+    m_panActive = true;
+    requestFrames();
+}
+
+void PhotoView::panKeyUp(int key) {
+    if (key == 0) {
+        // Everything let go at once (the window lost the keyboard)
+        m_panKeys.clear();
+        key = -1;
+    } else if (m_panKeys.remove(key) == 0) {
+        return;
+    }
+    if (!m_panKeys.isEmpty() || !m_panActive) {
+        return;
+    }
+    const qint64 now = m_clock.elapsed();
+    if (now - m_panStart < kTapWindow) {
+        // Let go at once: the view lerps to a single step from where the gesture began
+        m_panSettling = true;
+        m_panSettleFrom = m_panPos;
+        m_panSettleStart = now;
+        m_panVel = QPointF();
+    }
+    requestFrames();
+}
+
+void PhotoView::stepPan(qreal dt, qint64 now) {
+    if (!m_panActive) {
+        return;
+    }
+    if (m_panSettling) {
+        const qreal t = std::min(1.0, (now - m_panSettleStart) / qreal(kTapEase));
+        const qreal eased = 1 - std::pow(1 - t, 3);
+        m_panPos = m_panSettleFrom + (m_panStep - m_panSettleFrom) * eased;
+        if (t >= 1) {
+            m_panActive = m_panSettling = false;
+        }
+    } else {
+        QPointF direction;
+        for (const QPointF &step : std::as_const(m_panKeys)) {
+            const qreal length = std::hypot(step.x(), step.y());
+            if (length > 0) {
+                direction += step / length;
+            }
+        }
+        const qreal length = std::hypot(direction.x(), direction.y());
+        if (length > 1) {
+            direction /= length; // a diagonal is no faster
+        }
+        const bool held = !m_panKeys.isEmpty();
+        const QPointF target = direction * kPanSpeed;
+        m_panVel += (target - m_panVel) * (1 - std::exp(-dt / (held ? kPanRamp : kPanStop)));
+        m_panPos += m_panVel * dt;
+        if (!held && std::hypot(m_panVel.x(), m_panVel.y()) < 8) {
+            m_panActive = false;
+            m_panVel = QPointF();
+        }
+    }
+    const QPointF delta = m_panPos - m_panApplied;
+    m_panApplied = m_panPos;
+    if (!delta.isNull()) {
+        panBy(delta.x(), delta.y());
+    }
+}
+
 void PhotoView::onFrame() {
-    if (!m_settle.running && !m_momentum.running()) {
+    if (!m_settle.running && !m_momentum.running() && !m_panActive) {
         m_lastFrame = -1;
         return;
     }
@@ -367,6 +463,7 @@ void PhotoView::onFrame() {
     if (!glide.isNull()) {
         panBy(glide.x(), glide.y());
     }
+    stepPan(dt, now);
     requestFrames();
 }
 

@@ -17,6 +17,7 @@ use crate::core::{
     group_rows, percent_encode_path, CachedPhotos, ChildDirItem, FolderSection, PhotoEntry,
     RowGrouping,
 };
+use crate::filter::{Filter, FilterMode};
 use crate::model::{join, Aggregate, AGGREGATE_PATH};
 use crate::scan::Listing;
 
@@ -45,6 +46,7 @@ pub struct Options {
     pub show_empty_folders: bool,
     pub show_hidden: bool,
     pub search_query: String,
+    pub search_mode: FilterMode,
     pub flattened: Vec<String>,
     pub aggregate: Option<Aggregate>,
     pub revision_epoch: u64,
@@ -106,7 +108,7 @@ struct Run<'a> {
     sections: Vec<FolderSection>,
     photos: Vec<PhotoEntry>,
     wanted: Vec<String>,
-    query: String,
+    filter: Filter,
     /// The ids of the photo entries gathered for the section being built
     gathered: Vec<u64>,
 }
@@ -127,12 +129,13 @@ impl Builder {
         }
         let o = &self.options;
         let barren_key = format!(
-            "{}|{}|{}|{}|{}|{:?}",
+            "{}|{}|{}|{}|{}|{:?}|{:?}",
             o.root_path,
             o.recursive,
             o.show_empty_folders,
             o.show_hidden,
             o.search_query,
+            o.search_mode,
             o.flattened
         );
         if barren_key != state.barren_key {
@@ -140,8 +143,8 @@ impl Builder {
             state.barren_key = barren_key;
         }
         let cache_key = format!(
-            "{}|{}|{}|{}",
-            o.root_path, o.search_query, o.show_hidden, o.revision_epoch
+            "{}|{}|{:?}|{}|{}",
+            o.root_path, o.search_query, o.search_mode, o.show_hidden, o.revision_epoch
         );
         if cache_key != state.photo_cache_key {
             state.photo_cache.clear();
@@ -154,7 +157,7 @@ impl Builder {
             sections: Vec::new(),
             photos: Vec::new(),
             wanted: Vec::new(),
-            query: o.search_query.trim().to_lowercase(),
+            filter: Filter::new(&o.search_query, o.search_mode),
             gathered: Vec::new(),
         };
         match &o.aggregate {
@@ -234,15 +237,15 @@ impl Run<'_> {
     /// The entry of one image of `dir`, or None if the search filter hides it
     fn photo_entry(&self, dir: &str, name: &str, shown_as: String) -> Option<PhotoEntry> {
         let rel_folder = self.rel_path(dir);
-        // Every word of the filter must be somewhere in the folder's path or the file's name
-        if !self.query.is_empty() {
-            let name_lc = name.to_lowercase();
-            let folder_lc = rel_folder.to_lowercase();
-            if !self
-                .query
-                .split_whitespace()
-                .all(|word| name_lc.contains(word) || folder_lc.contains(word))
-            {
+        // The filter reads the photo's path below the prime folder
+        if self.filter.is_active() {
+            let below = rel_folder.strip_prefix("./").unwrap_or("");
+            let path = if below.is_empty() {
+                name.to_string()
+            } else {
+                format!("{below}/{name}")
+            };
+            if !self.filter.matches(&path) {
                 return None;
             }
         }
@@ -364,7 +367,7 @@ impl Run<'_> {
         let is_root = dir == o.root_path;
         let flattened = self.b.flattened.contains(dir);
         let recursive = o.recursive;
-        let show_empty = o.show_empty_folders && o.search_query.trim().is_empty();
+        let show_empty = o.show_empty_folders && !self.filter.is_active();
         let listing = self.listing(dir);
         let listed = listing.is_some();
         let child_dirs = listing
@@ -436,19 +439,17 @@ impl Run<'_> {
                 .filter(|(_, shown)| **shown)
                 .map(|(c, _)| c.path.clone())
                 .collect();
-            // The filter applies to the chips as well: a subfolder is offered while every
-            // word of the filter is in its path, or while it has matching images itself.
-            // (Looked into above regardless: what is inside a subfolder may match when
-            // its own name does not.)
-            if !self.query.is_empty() {
-                let words: Vec<&str> = self.query.split_whitespace().collect();
+            // The filter applies to the chips as well: a subfolder is offered while its path
+            // passes the filter, or while it has matching images itself. (Looked into above
+            // regardless: what is inside a subfolder may match when its own name does not.)
+            if self.filter.is_active() {
                 let root = &self.b.options.root_path;
                 section.child_dirs.retain(|child| {
                     let rel = match Path::new(&child.path).strip_prefix(root) {
-                        Ok(rest) => rest.to_string_lossy().to_lowercase(),
-                        Err(_) => child.path.to_lowercase(),
+                        Ok(rest) => rest.to_string_lossy().to_string(),
+                        Err(_) => child.path.clone(),
                     };
-                    shown_below.contains(&child.path) || words.iter().all(|w| rel.contains(w))
+                    shown_below.contains(&child.path) || self.filter.matches(&rel)
                 });
             }
             section.stamp = stamp(section, &gathered);

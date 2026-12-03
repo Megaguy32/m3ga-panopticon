@@ -6,6 +6,7 @@
 // geometry. The photo itself is a QML Image placed at imageX/imageY.
 
 #include <QElapsedTimer>
+#include <QHash>
 #include <QPointer>
 #include <QQuickItem>
 #include <QTimer>
@@ -106,6 +107,9 @@ private:
     void clearHover();
     void requestFrames();
     void onFrame();
+    void panKeyDown(QPointF step, int key);
+    void panKeyUp(int key);
+    void stepPan(qreal dt, qint64 now);
 
     QPointer<BridgeController> m_ctrl;
     PixelGridLayer *m_grid = nullptr;
@@ -122,6 +126,18 @@ private:
     qreal m_wheelStart = 1;
     QPointF m_wheelAnchor;
     Momentum m_momentum;
+    // Held pan keys move the view like a game character: at once, smoothly, for as long as they
+    // are down. A tap shorter than a moment settles on exactly one step.
+    QHash<int, QPointF> m_panKeys; // key down -> the step it asks for (screen px)
+    QPointF m_panVel;              // px/s
+    QPointF m_panPos;              // moved since the gesture began (nominal)
+    QPointF m_panApplied;
+    QPointF m_panStep;             // the steps of every key pressed in the gesture
+    qint64 m_panStart = 0;
+    bool m_panActive = false;
+    bool m_panSettling = false;    // easing to the single step after a tap
+    QPointF m_panSettleFrom;
+    qint64 m_panSettleStart = 0;
     qreal m_swipe = 0;
     bool m_swipeDone = false;
     QTimer m_swipeReset;

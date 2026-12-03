@@ -1,0 +1,15 @@
+#!/bin/sh
+# Builds the release tarball that m3ga-panopticon-bin installs: the program installed under /usr, plus the
+# license, in m3ga-panopticon-<version>-x86_64.tar.zst (attach it to the GitHub release, then put its sha256
+# in packaging/arch-bin/PKGBUILD). Run from the repository root, with the build dependencies installed.
+set -eu
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+out=${1:-.}
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cmake -S . -B "$work/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+cmake --build "$work/build"
+DESTDIR="$work/root" cmake --install "$work/build"
+cp LICENSE "$work/root/LICENSE"
+tar --zstd -C "$work/root" -cf "$out/m3ga-panopticon-$version-x86_64.tar.zst" usr LICENSE
+sha256sum "$out/m3ga-panopticon-$version-x86_64.tar.zst"

@@ -285,6 +285,8 @@ Item {
                         id: chip
                         required property int index
                         required property string modelData
+                        readonly property bool navTarget: true
+                        readonly property bool focused: KeyNav.focusItem === chip
                         // Undetermined: still being read, no images found in it yet
                         readonly property bool waiting: rowDelegate.chipLoading[index] === true
                         readonly property real size: Math.round(Kirigami.Units.gridUnit * 1.6 * grid.restZoom) - 2
@@ -296,8 +298,9 @@ Item {
                         color: chipMouse.pressed ? Qt.alpha(Kirigami.Theme.highlightColor, 0.25)
                                                  : (chipMouse.containsMouse ? Qt.alpha(Kirigami.Theme.highlightColor, 0.12)
                                                                             : Kirigami.Theme.backgroundColor)
-                        border.width: 1
-                        border.color: Qt.alpha(Kirigami.Theme.textColor, chipMouse.containsMouse ? 0.4 : 0.22)
+                        border.width: focused ? 2 : 1
+                        border.color: focused ? Kirigami.Theme.highlightColor
+                                              : Qt.alpha(Kirigami.Theme.textColor, chipMouse.containsMouse ? 0.4 : 0.22)
 
                         Kirigami.Icon {
                             id: chipIcon
@@ -638,24 +641,42 @@ Item {
             Layout.fillHeight: true
 
             Kirigami.PlaceholderMessage {
+                id: emptyMessage
                 anchors.centerIn: parent
                 width: Math.min(parent.width - Kirigami.Units.gridUnit * 4, Kirigami.Units.gridUnit * 28)
                 visible: !AppController.loading && AppController.totalPhotos === 0
                          && AppController.totalSections <= 1
+                // A subfolder to go on to, when this folder has none of its own to show
+                property string nextFolder: ""
+                function refreshNextFolder() { nextFolder = visible ? grid.firstChipPath() : "" }
+                onVisibleChanged: refreshNextFolder()
+                Connections {
+                    target: grid
+                    function onLayoutChanged() { emptyMessage.refreshNextFolder() }
+                }
+                Connections {
+                    target: AppController
+                    function onStatsChanged() { emptyMessage.refreshNextFolder() }
+                }
                 icon.name: AppController.searchQuery.length > 0 ? "search" : "folder-pictures"
                 text: {
                     if (AppController.searchQuery.length > 0)
-                        return "No photos matching \"" + AppController.searchQuery + "\""
+                        return "No photos matching \"" + AppController.searchQuery + "\" in \""
+                               + AppController.rootName + "\""
                     return AppController.recursive
                            ? "No photos in \"" + AppController.rootName + "\" or its subfolders"
                            : "No direct photos in \"" + AppController.rootName + "\""
                 }
                 helpfulAction: Kirigami.Action {
-                    icon.name: "folder-open"
-                    text: "Open Folder…"
-                    onTriggered: AppController.triggerAction("open_folder")
+                    icon.name: emptyMessage.nextFolder.length > 0 ? "go-down" : "folder-open"
+                    text: emptyMessage.nextFolder.length > 0 ? "Go to " + emptyMessage.nextFolder.substring(emptyMessage.nextFolder.lastIndexOf("/") + 1) + "/"
+                                                : "Open Folder…"
+                    onTriggered: emptyMessage.nextFolder.length > 0 ? grid.openFolder(emptyMessage.nextFolder)
+                                                       : AppController.triggerAction("open_folder")
                 }
-                explanation: AppController.canGoUp
+                explanation: nextFolder.length > 0
+                             ? "Its subfolders (the chips above) may have matches: Tab to one and press Enter, or go to the first."
+                             : AppController.canGoUp
                              ? "Press Alt+Up for the parent folder, R to toggle recursive ls-R mode, or Ctrl+O to open another folder."
                              : "Press Ctrl+O or Ctrl+L to open a folder containing images."
             }

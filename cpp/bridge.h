@@ -61,6 +61,8 @@ class BridgeController : public QObject {
     Q_PROPERTY(QString rootPath READ rootPath NOTIFY rootPathChanged FINAL)
     Q_PROPERTY(QString rootName READ rootName NOTIFY rootPathChanged FINAL)
     Q_PROPERTY(QString searchQuery READ searchQuery NOTIFY statsChanged FINAL)
+    Q_PROPERTY(int searchMode READ searchMode NOTIFY statsChanged FINAL)
+    Q_PROPERTY(QString searchError READ searchError NOTIFY statsChanged FINAL)
     Q_PROPERTY(bool canGoUp READ canGoUp NOTIFY rootPathChanged FINAL)
     Q_PROPERTY(bool canGoBack READ canGoBack NOTIFY rootPathChanged FINAL)
     Q_PROPERTY(bool canGoForward READ canGoForward NOTIFY rootPathChanged FINAL)
@@ -94,6 +96,14 @@ class BridgeController : public QObject {
     Q_PROPERTY(bool treeVisible READ treeVisible WRITE setTreeVisible NOTIFY treeStateChanged FINAL)
     Q_PROPERTY(bool treeFocused READ treeFocused WRITE setTreeFocused NOTIFY treeStateChanged FINAL)
     Q_PROPERTY(int treeCurrentIndex READ treeCurrentIndex NOTIFY treeStateChanged FINAL)
+
+    // The aggregates pane: like the folders panel, hidden, shown, or shown with the keyboard
+    Q_PROPERTY(QVariantList aggregates READ aggregates NOTIFY aggregatesChanged FINAL)
+    Q_PROPERTY(bool aggregatesVisible READ aggregatesVisible WRITE setAggregatesVisible NOTIFY aggregatesStateChanged FINAL)
+    Q_PROPERTY(bool aggregatesFocused READ aggregatesFocused WRITE setAggregatesFocused NOTIFY aggregatesStateChanged FINAL)
+    Q_PROPERTY(int aggregateCurrent READ aggregateCurrent NOTIFY aggregatesStateChanged FINAL)
+    // The id of the aggregate on show, or -1
+    Q_PROPERTY(qint64 activeAggregate READ activeAggregate NOTIFY rootPathChanged FINAL)
 
     Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged FINAL)
     Q_PROPERTY(bool showHidden READ showHidden NOTIFY statsChanged FINAL)
@@ -145,6 +155,8 @@ public:
     QString rootPath() const;
     QString rootName() const;
     QString searchQuery() const;
+    int searchMode() const;
+    QString searchError() const;
     bool canGoUp() const;
     bool canGoBack() const;
     bool canGoForward() const;
@@ -171,6 +183,11 @@ public:
     bool showClearSelectionBanner() const;
 
     bool treeVisible() const { return m_treeVisible; }
+    QVariantList aggregates() const;
+    bool aggregatesVisible() const { return m_aggVisible; }
+    bool aggregatesFocused() const { return m_aggFocused; }
+    int aggregateCurrent() const { return m_aggCurrent; }
+    qint64 activeAggregate() const;
     bool treeFocused() const { return m_treeFocused; }
     int treeCurrentIndex() const;
 
@@ -182,8 +199,9 @@ public:
         OverviewContext = 1,
         ViewerContext = 2,
         TreeContext = 4,
+        AggregateContext = 8,
         MainContext = OverviewContext | ViewerContext,
-        AnyContext = MainContext | TreeContext,
+        AnyContext = MainContext | TreeContext | AggregateContext,
     };
     int shortcutRevision() const { return m_shortcutRevision; }
     KActionCollection *actionCollection() const { return m_actions; }
@@ -222,7 +240,7 @@ public:
     void moveCursorToParent();
     void raiseTreeTop();
     void lowerTreeTop();
-    QString treeCurrentFolder() const;
+    Q_INVOKABLE QString treeCurrentFolder() const;
     void setNavigator(KeyboardNavigator *navigator);
     // The thumbnails the photo grid draws (owned by the application's start-up)
     void setThumbService(ThumbService *service) { m_thumbService = service; }
@@ -325,6 +343,16 @@ public:
     Q_INVOKABLE void setTreeVisible(bool visible);
     Q_INVOKABLE void setTreeFocused(bool focused);
     Q_INVOKABLE void toggleFileTreeFocus();
+    Q_INVOKABLE void setAggregatesVisible(bool visible);
+    Q_INVOKABLE void setAggregatesFocused(bool focused);
+    Q_INVOKABLE void toggleAggregatesFocus();
+    Q_INVOKABLE void aggregatesMoveBy(int delta);
+    Q_INVOKABLE void aggregateSelectRow(int row);
+    Q_INVOKABLE void aggregateOpenRow(int row);
+    Q_INVOKABLE void aggregateRenameRow(int row, const QString &name);
+    Q_INVOKABLE void aggregateDeleteRow(int row);
+    // F2 in the pane: asks the list to edit the name of the current row
+    Q_INVOKABLE void aggregateRequestRename();
     Q_INVOKABLE void treeMoveUp();
     Q_INVOKABLE void treeMoveDown();
     Q_INVOKABLE void treeExpandOrEnter();
@@ -374,6 +402,8 @@ public:
     Q_INVOKABLE void toggleRecursive();
     Q_INVOKABLE void toggleShowEmptyFolders();
     Q_INVOKABLE void setSearchQuery(const QString &query);
+    // 0 regular expression, 1 glob, 2 fixed text
+    Q_INVOKABLE void setSearchMode(int mode);
 
     Q_INVOKABLE void setViewportWidth(int width);
     Q_INVOKABLE void setCellSize(int size, int viewportWidth);
@@ -393,6 +423,9 @@ public:
     // Window-level key filter helpers
     void requestViewerZoomMultiplier(double multiplier);
     void requestViewerPan(int dxScreen, int dyScreen);
+    // The key being handled (0 for none), so that held pan keys can be followed to their release
+    void setKeyContext(int key, bool autoRepeat) { m_ctxKey = key; m_ctxRepeat = autoRepeat; }
+    void panKeyReleased(int key) { emit viewerPanKeyReleased(key); }
     void requestOpenFolderDialog();
     void requestFocusPathBar();
     void requestFocusSearchBar();
@@ -409,6 +442,9 @@ signals:
     void sectionsChanged();
     void settingsChanged();
     void treeStateChanged();
+    void aggregatesChanged();
+    void aggregatesStateChanged();
+    void aggregateRenameRequested(int row);
     void clipboardChanged();
     // A paste has finished copying or moving
     void pasteFinished();
@@ -437,6 +473,8 @@ signals:
 
     void viewerZoomStepRequested(double multiplier);
     void viewerPanRequested(int dxScreen, int dyScreen);
+    void viewerPanKey(int dxScreen, int dyScreen, int key);
+    void viewerPanKeyReleased(int key); // 0: every key
     void openFolderDialogRequested();
     void focusPathBarRequested();
     void focusSearchBarRequested();
@@ -481,6 +519,11 @@ private:
     int m_selectionRevision = 0;
     int m_minimapRevision = 0;
     bool m_treeVisible = false;
+    bool m_aggVisible = false;
+    int m_ctxKey = 0;
+    bool m_ctxRepeat = false;
+    bool m_aggFocused = false;
+    int m_aggCurrent = 0;
     bool m_treeFocused = false;
     QString m_treeCurrentPath;
 

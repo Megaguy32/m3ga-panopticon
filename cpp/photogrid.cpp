@@ -631,6 +631,7 @@ QSGNode *PhotoGrid::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
     auto ramp = [](qreal t) { return std::clamp(t, 0.0, 1.0); };
 
     QVector<CardDraw> cards;
+    bool arriving = false; // a section on show is still fading in: its next frame is due
     for (int s = std::max(0, sectionAt(top)); s < m_sections.size(); ++s) {
         const Section &sec = m_sections[s];
         if (sec.headerY > bottom) {
@@ -643,6 +644,8 @@ QSGNode *PhotoGrid::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
         // the cards' names and pictures. A folder that was there already is simply drawn.
         qreal frame = 1;
         qreal detail = sec.loaded ? 1 : 0;
+        arriving = arriving || (sec.bornAt >= 0 && now - sec.bornAt < 1000)
+            || (sec.loaded && sec.loadedAt >= 0 && now - sec.loadedAt < 400);
         if (sec.bornAt >= 0 && now - sec.bornAt < 1000) {
             frame = ramp((now - sec.bornAt - 80) / 180.0);
             detail = sec.loaded ? ramp((now - std::max<qint64>(sec.loadedAt, sec.bornAt + 260)) / 160.0) : 0;
@@ -731,7 +734,10 @@ QSGNode *PhotoGrid::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
     style.releaseFar = m_releaseFar;
     m_releaseFar = false;
 
-    if (layer->update(cards, style, m_position)) {
+    // The fade-in is driven by the clock, so nothing but a frame of its own finishes it: without
+    // one, a view that changes once (an aggregate, a flattened folder) would stay half drawn
+    // until the next event
+    if (layer->update(cards, style, m_position) || arriving) {
         QMetaObject::invokeMethod(this, [this] { update(); }, Qt::QueuedConnection);
     }
     return layer;
@@ -1765,6 +1771,15 @@ void PhotoGrid::toggleCollapsed(const QString &path) {
             m_ctrl->toggleFolderCollapsed(path);
         }
     });
+}
+
+QString PhotoGrid::firstChipPath() const {
+    for (const Section &s : m_sections) {
+        if (s.chips()) {
+            return s.chipPaths.first();
+        }
+    }
+    return {};
 }
 
 void PhotoGrid::openFolder(const QString &path) {

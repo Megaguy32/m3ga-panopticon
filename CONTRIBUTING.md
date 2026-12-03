@@ -27,10 +27,21 @@ QT_QPA_PLATFORM=offscreen ./build/bin/m3ga-panopticon --self-test
 
 Use a throwaway `XDG_CONFIG_HOME` when running the self-test so your own settings are untouched.
 
+Switches for investigating: `PANOPTICON_PROFILE=1` (per-thread timing, overruns, stalls),
+`PANOPTICON_MEMORY_BUDGET_MIB=N` (force the memory budget), `PANOPTICON_FAKE_LOW_MEMORY=1` (force the low-memory
+path), `PANOPTICON_NO_COMPRESSED_THUMBS=1` (turn off BC7).
+
 ## Layout
 
-See the table in the README. Rust (`src/`) is the engine and has no GUI types in its logic; C++ (`cpp/`)
-holds the Qt and KDE side and everything that runs per frame; QML (`qml/`) is chrome only.
+Rust (`src/`) is the engine and has no GUI types in its logic; C++ (`cpp/`) holds the Qt and KDE side and
+everything that runs per frame; QML (`qml/`) is chrome only.
+
+| Path | What |
+|---|---|
+| `src/` | `core.rs` (state and commands), `model.rs`, `builder.rs` (sections, rows), `filter.rs` (the filter), `scan.rs` and `intake.rs` (listing threads), `grid.rs`, and the CXX-Qt bridge `core_api.rs` |
+| `cpp/` | `bridge.cpp` (KIO, actions, providers), `photogrid.cpp` and `cardlayer.cpp` (the scene-graph grid), `photoview.cpp` (the viewer), `navigation.cpp` (keyboard), `momentum.h` (touchpad), `memorypressure.h`, `bc7.h` |
+| `qml/` | window, pages, menus and dialogs, compiled ahead of time into a QML module |
+| `icons/`, `packaging/`, `docs/` | the Lookout icon, distribution packaging, usage guide and screenshots |
 
 ## Commits and pull requests
 

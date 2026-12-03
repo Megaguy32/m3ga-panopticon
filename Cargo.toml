@@ -18,6 +18,7 @@ crate-type = ["staticlib", "rlib"]
 # ahead-of-time compilation order (#1509) and release-build asserts (#1510)
 # that 0.10.0 lacks.
 [dependencies]
+regex = "1"
 cxx = "1.0.176"
 cxx-qt = { git = "https://github.com/KDAB/cxx-qt", rev = "042a085c4bccfbe1a3fcad72bee4db9522e08218" }
 cxx-qt-lib = { git = "https://github.com/KDAB/cxx-qt", rev = "042a085c4bccfbe1a3fcad72bee4db9522e08218", features = ["qt_gui", "qt_qml"] }

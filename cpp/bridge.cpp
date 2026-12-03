@@ -57,6 +57,7 @@
 #include <QQuickWindow>
 #include <QSet>
 #include <QSettings>
+#include <KStandardShortcut>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -571,6 +572,7 @@ protected:
                 m_nav->hideAccelerators();
                 m_nav->clearFocus();
                 releaseReadOnlyText(static_cast<QMouseEvent *>(event)->position());
+                releaseFilter(static_cast<QMouseEvent *>(event)->position());
             } else if (event->type() == QEvent::Wheel) {
                 m_nav->hideAccelerators();
             }
@@ -579,11 +581,22 @@ protected:
             && static_cast<QKeyEvent *>(event)->key() == Qt::Key_Alt) {
             m_nav->altReleased();
         }
+        if (event->type() == QEvent::WindowDeactivate) {
+            m_ctrl->panKeyReleased(0); // the releases will go to another window
+        }
+        if (event->type() == QEvent::KeyRelease && !static_cast<QKeyEvent *>(event)->isAutoRepeat()) {
+            m_ctrl->panKeyReleased(static_cast<QKeyEvent *>(event)->key());
+        }
         if (event->type() != QEvent::KeyPress) {
             return false;
         }
         auto *ke = static_cast<QKeyEvent *>(event);
         int key = ke->key();
+        struct KeyContext {
+            BridgeController *ctrl;
+            KeyContext(BridgeController *c, int k, bool repeat) : ctrl(c) { ctrl->setKeyContext(k, repeat); }
+            ~KeyContext() { ctrl->setKeyContext(0, false); }
+        } keyContext(m_ctrl, key, ke->isAutoRepeat());
         // Holding Alt on its own brings up the button accelerators.
         if (key == Qt::Key_Alt) {
             if (!(ke->modifiers() & ~Qt::AltModifier) && !ke->isAutoRepeat()) {
@@ -622,7 +635,7 @@ protected:
         // The cursor keys move the prime cursor, wherever Tab has left the focus: it hands the
         // keyboard back to the view. Only a slider keeps its arrows.
         if (!m_win->property("modalOpen").toBool() && isCursorKey(key) && !(mods & Qt::AltModifier)
-            && !isTyping() && !m_ctrl->treeFocused()) {
+            && !isTyping() && !m_ctrl->treeFocused() && !m_ctrl->aggregatesFocused()) {
             if (m_nav->mainFocused()) {
                 m_nav->clearFocus();
             } else {
@@ -654,16 +667,48 @@ protected:
             }
             if (!readOnly
                 && (focusItem->inherits("QQuickTextInput") || focusItem->inherits("QQuickTextEdit"))) {
-                return dispatchShortcut(key, mods, {QStringLiteral("toggle_tree"), QStringLiteral("go_up"),
-                                                    QStringLiteral("tree_up"), QStringLiteral("focus_back"),
-                                                    QStringLiteral("focus_main"), QStringLiteral("normal_mode"),
-                                                    QStringLiteral("open_menu"), QStringLiteral("resize_mode")});
+                // The commands keep their keys while typing, except those the text field itself
+                // means something by (copy, paste, undo, word and line movement, deleting)
+                return isTextEditingKey(key, mods) ? false : dispatchShortcut(key, mods, {});
             }
         }
 
         // Check if a modal dialog / drawer / context menu is open on rootWin
         if (m_win->property("modalOpen").toBool()) {
             return dispatchShortcut(key, mods, {QStringLiteral("toggle_tree")});
+        }
+
+        // The focused aggregates pane owns them as well
+        if (m_ctrl->aggregatesFocused() && mods == Qt::NoModifier) {
+            switch (key) {
+            case Qt::Key_Up:
+                m_ctrl->aggregatesMoveBy(-1);
+                return true;
+            case Qt::Key_Down:
+                m_ctrl->aggregatesMoveBy(1);
+                return true;
+            case Qt::Key_PageUp:
+                m_ctrl->aggregatesMoveBy(-10);
+                return true;
+            case Qt::Key_PageDown:
+                m_ctrl->aggregatesMoveBy(10);
+                return true;
+            case Qt::Key_Home:
+                m_ctrl->aggregatesMoveBy(-1000000);
+                return true;
+            case Qt::Key_End:
+                m_ctrl->aggregatesMoveBy(1000000);
+                return true;
+            case Qt::Key_Return:
+            case Qt::Key_Space:
+                m_ctrl->aggregateOpenRow(m_ctrl->aggregateCurrent());
+                return true;
+            case Qt::Key_Left:
+            case Qt::Key_Right:
+                return true;
+            default:
+                break;
+            }
         }
 
         // The focused File Tree owns the unmodified navigation keys, like any KDE tree view.
@@ -811,6 +856,17 @@ private:
             && (item->inherits("QQuickTextInput") || item->inherits("QQuickTextEdit"));
     }
 
+    // A click anywhere but in the filter field ends the typing there: whatever was clicked,
+    // the arrow keys must go to the view afterwards (its own buttons do not take the focus).
+    void releaseFilter(const QPointF &scene) {
+        QQuickItem *item = m_win->activeFocusItem();
+        if (!item || item->objectName() != QStringLiteral("searchField")
+            || m_win->property("modalOpen").toBool() || item->contains(item->mapFromScene(scene))) {
+            return;
+        }
+        emit m_ctrl->focusMainRequested();
+    }
+
     // Clicking elsewhere gives the keyboard back to the view.
     void releaseReadOnlyText(const QPointF &scene) {
         QQuickItem *item = m_win->activeFocusItem();
@@ -831,9 +887,35 @@ private:
     }
 
     // Triggers the configured action bound to this key press (including multi-key
+    // Whether a key does something in a text field that a command must not take away. Keys that
+    // type (no Ctrl, Alt or Meta, not a function key) are the field's as well.
+    static bool isTextEditingKey(int key, Qt::KeyboardModifiers mods) {
+        const bool function = key >= Qt::Key_F1 && key <= Qt::Key_F35;
+        if (function || key == Qt::Key_Menu) {
+            return false;
+        }
+        if (!(mods & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier))) {
+            return true;
+        }
+        if (mods & Qt::ControlModifier && !(mods & Qt::AltModifier)) {
+            switch (key) {
+            case Qt::Key_A: case Qt::Key_C: case Qt::Key_V: case Qt::Key_X: case Qt::Key_Z: case Qt::Key_Y:
+            case Qt::Key_Insert: case Qt::Key_Delete: case Qt::Key_Backspace: case Qt::Key_Left:
+            case Qt::Key_Right: case Qt::Key_Up: case Qt::Key_Down: case Qt::Key_Home: case Qt::Key_End:
+            case Qt::Key_PageUp: case Qt::Key_PageDown: case Qt::Key_Return: case Qt::Key_Enter:
+            case Qt::Key_Space: case Qt::Key_Tab: case Qt::Key_Backtab:
+                return true;
+            default:
+                return false;
+            }
+        }
+        return false;
+    }
+
     // sequences). A non-empty `only` restricts which actions may fire.
     bool dispatchShortcut(int key, Qt::KeyboardModifiers mods, const QStringList &only) {
-        const int context = m_ctrl->treeFocused() ? BridgeController::TreeContext
+        const int context = m_ctrl->aggregatesFocused() ? BridgeController::AggregateContext
+            : m_ctrl->treeFocused() ? BridgeController::TreeContext
             : m_ctrl->viewMode() == QStringLiteral("viewer") ? BridgeController::ViewerContext
                                                              : BridgeController::OverviewContext;
 
@@ -958,6 +1040,7 @@ BridgeController::BridgeController(
     QSettings settings = appSettings();
     const bool showBanner = settings.value(QStringLiteral("showClearSelectionBanner"), true).toBool();
     rcore::set_show_clear_banner_setting(*m_core, showBanner);
+    rcore::set_search_mode(*m_core, settings.value(QStringLiteral("searchMode"), 0).toInt());
 
     if (QClipboard *cb = QGuiApplication::clipboard()) {
         connect(cb, &QClipboard::dataChanged, this, &BridgeController::clipboardChanged);
@@ -1142,6 +1225,15 @@ void BridgeController::aggregateSelection(bool recursive) {
     if (wasViewer) {
         emit viewModeChanged();
     }
+    // The new one (or the one it already was) is the current row of the aggregates pane
+    const qint64 active = rcore::current_aggregate_id(*m_core);
+    for (int row = 0, count = rcore::aggregate_count(*m_core); row < count; ++row) {
+        if (rcore::aggregate_id(*m_core, row) == active) {
+            m_aggCurrent = row;
+        }
+    }
+    emit aggregatesChanged();
+    emit aggregatesStateChanged();
     emit rootPathChanged();
     emit statsChanged();
     notifyTree();
@@ -1273,7 +1365,9 @@ void BridgeController::setupActions() {
         {K(Qt::CTRL | Qt::Key_A)}, [this] { selectAll(); });
     add("open_menu", QStringLiteral("Open Application Menu"), "application-menu", any,
         {K(Qt::ALT | Qt::Key_M)}, [this] { emit openMenuRequested(); });
-    add("focus_main", QStringLiteral("Focus Main View"), "view-grid", any, {K(Qt::ALT | Qt::Key_F2)},
+    add("toggle_aggregates", QStringLiteral("Show / Focus Aggregates Panel"), "view-list-icons", any,
+        {K(Qt::ALT | Qt::Key_F2)}, [this] { toggleAggregatesFocus(); });
+    add("focus_main", QStringLiteral("Focus Main View"), "view-grid", any, {K(Qt::ALT | Qt::Key_F3)},
         [this] { focusMainView(); });
     add("resize_mode", QStringLiteral("Pane Resize Mode"), "transform-scale", any,
         {K(Qt::ALT | Qt::Key_Percent)}, [this] { emit resizeModeRequested(true); });
@@ -1282,11 +1376,29 @@ void BridgeController::setupActions() {
     add("context_menu", QStringLiteral("Open Context Menu"), "application-menu", any,
         {K(Qt::Key_Menu), K(Qt::SHIFT | Qt::Key_F10)}, [this] { requestContextMenu(); });
     add("move_to_trash", QStringLiteral("Move to Trash"), "user-trash", any, {K(Qt::Key_Delete)},
-        [this] { moveToTrash(); });
+        [this] {
+            if (m_aggFocused) {
+                aggregateDeleteRow(m_aggCurrent); // an aggregate is only a list: nothing is lost
+            } else {
+                moveToTrash();
+            }
+        });
     add("delete", QStringLiteral("Delete"), "edit-delete", any, {K(Qt::SHIFT | Qt::Key_Delete)},
-        [this] { deletePermanently(); });
+        [this] {
+            if (m_aggFocused) {
+                aggregateDeleteRow(m_aggCurrent);
+            } else {
+                deletePermanently();
+            }
+        });
     add("rename", QStringLiteral("Rename…"), "edit-rename", any, {K(Qt::Key_F2)},
-        [this] { renameItems(); });
+        [this] {
+            if (m_aggFocused) {
+                aggregateRequestRename();
+            } else {
+                renameItems();
+            }
+        });
     add("new_folder", QStringLiteral("Create Folder…"), "folder-new", any,
         {K(Qt::CTRL | Qt::SHIFT | Qt::Key_N)}, [this] { createFolder(); });
     add("properties", QStringLiteral("Properties"), "document-properties", any,
@@ -1361,15 +1473,59 @@ void BridgeController::setupActions() {
     add("pixel_grid", QStringLiteral("Pixel Grid"), "view-grid-symbolic", view, {K(Qt::Key_G)},
         [this] { togglePixelGrid(); });
     add("pan_up", QStringLiteral("Pan Up"), "go-up", view,
-        {K(Qt::Key_Up), K(Qt::Key_W), K(Qt::Key_K)}, [this] { requestViewerPan(0, 64); });
+        {K(Qt::Key_Up), K(Qt::SHIFT | Qt::Key_Up), K(Qt::Key_W), K(Qt::Key_K)}, [this] { requestViewerPan(0, 64); });
     add("pan_down", QStringLiteral("Pan Down"), "go-down", view,
-        {K(Qt::Key_Down), K(Qt::Key_S), K(Qt::Key_J)}, [this] { requestViewerPan(0, -64); });
+        {K(Qt::Key_Down), K(Qt::SHIFT | Qt::Key_Down), K(Qt::Key_S), K(Qt::Key_J)}, [this] { requestViewerPan(0, -64); });
     add("pan_left", QStringLiteral("Pan Left"), "go-previous", view,
         {K(Qt::SHIFT | Qt::Key_Left), K(Qt::Key_A), K(Qt::Key_H)},
         [this] { requestViewerPan(64, 0); });
     add("pan_right", QStringLiteral("Pan Right"), "go-next", view,
         {K(Qt::SHIFT | Qt::Key_Right), K(Qt::Key_D), K(Qt::Key_L)},
         [this] { requestViewerPan(-64, 0); });
+
+    // KDE's Common Actions (System Settings > Shortcuts > Common Actions): where an action is one
+    // of the standard ones, the system-wide shortcuts of that action are added to its own, so that
+    // what the user has set there applies here too. Shortcuts the program already uses for
+    // something else stay with that; so does what the user sets for the program itself.
+    using Std = KStandardShortcut::StandardShortcut;
+    static const QList<std::pair<const char *, Std>> standard = {
+        {"open_folder", KStandardShortcut::Open},       {"filter", KStandardShortcut::Find},
+        {"refresh", KStandardShortcut::Reload},         {"fullscreen", KStandardShortcut::FullScreen},
+        {"quit", KStandardShortcut::Quit},              {"settings", KStandardShortcut::Preferences},
+        {"configure_shortcuts", KStandardShortcut::KeyBindings},
+        {"about", KStandardShortcut::AboutApp},         {"go_up", KStandardShortcut::Up},
+        {"go_back", KStandardShortcut::Back},           {"go_forward", KStandardShortcut::Forward},
+        {"select_all", KStandardShortcut::SelectAll},   {"deselect_all", KStandardShortcut::Deselect},
+        {"open_menu", KStandardShortcut::OpenMainMenu}, {"context_menu", KStandardShortcut::OpenContextMenu},
+        {"move_to_trash", KStandardShortcut::MoveToTrash}, {"delete", KStandardShortcut::DeleteFile},
+        {"rename", KStandardShortcut::RenameFile},      {"new_folder", KStandardShortcut::CreateFolder},
+        {"show_hidden", KStandardShortcut::ShowHideHiddenFiles},
+        {"undo_file", KStandardShortcut::Undo},         {"redo_selection", KStandardShortcut::Redo},
+        {"copy_files", KStandardShortcut::Copy},        {"cut_files", KStandardShortcut::Cut},
+        {"paste_files", KStandardShortcut::Paste},      {"zoom_in", KStandardShortcut::ZoomIn},
+        {"zoom_out", KStandardShortcut::ZoomOut},       {"zoom_fit", KStandardShortcut::FitToPage},
+        {"zoom_100", KStandardShortcut::ActualSize},    {"close_viewer", KStandardShortcut::Close},
+    };
+    QSet<QKeySequence> used;
+    for (const QAction *action : m_actions->actions()) {
+        const QList<QKeySequence> keys = action->shortcuts();
+        used.unite(QSet<QKeySequence>(keys.begin(), keys.end()));
+    }
+    for (const auto &[name, id] : standard) {
+        QAction *action = m_actions->action(QString::fromLatin1(name));
+        if (!action) {
+            continue;
+        }
+        QList<QKeySequence> keys = action->shortcuts();
+        for (const QKeySequence &key : KStandardShortcut::shortcut(id)) {
+            // (Keys the shortcut editor cannot write out, such as media keys, are left out)
+            if (!key.isEmpty() && !key.toString(QKeySequence::PortableText).isEmpty() && !used.contains(key)) {
+                keys.append(key);
+                used.insert(key);
+            }
+        }
+        KActionCollection::setDefaultShortcuts(action, keys);
+    }
 
     m_actions->readSettings();
 }
@@ -1711,6 +1867,14 @@ QString BridgeController::rootName() const {
     QString out;
     out = rcore::root_name(*m_core);
     return out;
+}
+
+int BridgeController::searchMode() const {
+    return rcore::search_mode(*m_core);
+}
+
+QString BridgeController::searchError() const {
+    return rcore::search_error(*m_core);
 }
 
 QString BridgeController::searchQuery() const {
@@ -2386,6 +2550,10 @@ void BridgeController::setTreeVisible(bool visible) {
 }
 
 void BridgeController::setTreeFocused(bool focused) {
+    if (focused && m_aggFocused) {
+        m_aggFocused = false;
+        emit aggregatesStateChanged();
+    }
     if (focused && !m_treeVisible) {
         m_treeVisible = true;
         emit treeStateChanged();
@@ -2411,6 +2579,130 @@ void BridgeController::toggleFileTreeFocus() {
         m_treeVisible = false;
     }
     emit treeStateChanged();
+}
+
+// ── The Aggregates Pane (Alt+F2, the same three states as the folders panel) ─
+
+QVariantList BridgeController::aggregates() const {
+    QVariantList list;
+    const int count = rcore::aggregate_count(*m_core);
+    for (int row = 0; row < count; ++row) {
+        list.append(QVariantMap{
+            {QStringLiteral("id"), qint64(rcore::aggregate_id(*m_core, row))},
+            {QStringLiteral("name"), rcore::aggregate_name(*m_core, row)},
+            {QStringLiteral("summary"), rcore::aggregate_summary(*m_core, row)},
+            {QStringLiteral("root"), rcore::aggregate_root(*m_core, row)},
+            {QStringLiteral("created"), qint64(rcore::aggregate_created_ms(*m_core, row))},
+        });
+    }
+    return list;
+}
+
+qint64 BridgeController::activeAggregate() const {
+    return rcore::current_aggregate_id(*m_core);
+}
+
+void BridgeController::setAggregatesVisible(bool visible) {
+    if (m_aggVisible == visible && (visible || !m_aggFocused)) {
+        return;
+    }
+    m_aggVisible = visible;
+    if (!visible) {
+        m_aggFocused = false;
+    }
+    emit aggregatesStateChanged();
+}
+
+void BridgeController::setAggregatesFocused(bool focused) {
+    if (focused) {
+        if (!m_aggVisible) {
+            m_aggVisible = true;
+        }
+        if (m_treeFocused) {
+            m_treeFocused = false;
+            emit treeStateChanged();
+        }
+    }
+    if (m_aggFocused != focused || focused) {
+        m_aggFocused = focused;
+        emit aggregatesStateChanged();
+    }
+}
+
+void BridgeController::toggleAggregatesFocus() {
+    // Hidden -> shown and focused; shown -> focused; focused -> hidden
+    if (!m_aggVisible) {
+        setAggregatesFocused(true);
+    } else if (!m_aggFocused) {
+        setAggregatesFocused(true);
+    } else {
+        setAggregatesVisible(false);
+    }
+    if (m_aggFocused && m_navigator) {
+        m_navigator->clearFocus();
+    }
+}
+
+void BridgeController::aggregatesMoveBy(int delta) {
+    const int count = rcore::aggregate_count(*m_core);
+    if (count <= 0) {
+        return;
+    }
+    aggregateSelectRow(qBound(0, m_aggCurrent + delta, count - 1));
+}
+
+void BridgeController::aggregateSelectRow(int row) {
+    const int count = rcore::aggregate_count(*m_core);
+    row = qBound(0, row, qMax(0, count - 1));
+    if (row != m_aggCurrent) {
+        m_aggCurrent = row;
+        emit aggregatesStateChanged();
+    }
+}
+
+void BridgeController::aggregateOpenRow(int row) {
+    const qint64 id = rcore::aggregate_id(*m_core, row);
+    if (id < 0) {
+        return;
+    }
+    m_aggCurrent = row;
+    const bool wasViewer = rcore::is_viewer_mode(*m_core);
+    if (!rcore::open_aggregate(*m_core, id)) {
+        emit statusToastRequested(QStringLiteral("That aggregate's folder is no longer there"));
+        return;
+    }
+    syncSections();
+    if (wasViewer) {
+        emit viewModeChanged();
+    }
+    emit rootPathChanged();
+    emit statsChanged();
+    emit aggregatesStateChanged();
+    notifyTree();
+    syncCurrentPhotoCache(true);
+}
+
+void BridgeController::aggregateRenameRow(int row, const QString &name) {
+    const qint64 id = rcore::aggregate_id(*m_core, row);
+    if (id >= 0 && rcore::rename_aggregate(*m_core, id, name)) {
+        emit aggregatesChanged();
+    }
+}
+
+void BridgeController::aggregateDeleteRow(int row) {
+    const qint64 id = rcore::aggregate_id(*m_core, row);
+    if (id >= 0 && rcore::delete_aggregate(*m_core, id)) {
+        m_aggCurrent = qBound(0, m_aggCurrent, qMax(0, rcore::aggregate_count(*m_core) - 1));
+        emit aggregatesChanged();
+        emit aggregatesStateChanged();
+        emit rootPathChanged(); // what is on show may have been the one
+    }
+}
+
+void BridgeController::aggregateRequestRename() {
+    if (rcore::aggregate_count(*m_core) > 0) {
+        emit aggregateRenameRequested(m_aggCurrent);
+    }
 }
 
 // Publishes core tree changes; scrolls the view only when the current entry moved.
@@ -2988,12 +3280,20 @@ void BridgeController::toggleShowEmptyFolders() {
     syncCurrentPhotoCache(true);
 }
 
+// A changed filter is built on a worker (a big tree takes seconds): the view keeps what it
+// has, and the keyboard keeps working, until the result arrives and is shown by collectListings
 void BridgeController::setSearchQuery(const QString &query) {
     rcore::set_search_query(*m_core, query);
-    syncSections();
+    emit statsChanged(); // the text, and whether it is a valid pattern, show at once
+    collectListings();
+}
+
+void BridgeController::setSearchMode(int mode) {
+    rcore::set_search_mode(*m_core, mode);
+    QSettings settings = appSettings();
+    settings.setValue(QStringLiteral("searchMode"), rcore::search_mode(*m_core));
     emit statsChanged();
-    notifyTree();
-    syncCurrentPhotoCache(true);
+    collectListings();
 }
 
 void BridgeController::setViewportWidth(int width) {
@@ -3099,7 +3399,11 @@ void BridgeController::requestViewerZoomMultiplier(double multiplier) {
 }
 
 void BridgeController::requestViewerPan(int dxScreen, int dyScreen) {
-    emit viewerPanRequested(dxScreen, dyScreen);
+    if (m_ctxKey != 0) {
+        emit viewerPanKey(dxScreen, dyScreen, m_ctxKey); // a held key: the view moves while it is down
+    } else {
+        emit viewerPanRequested(dxScreen, dyScreen);
+    }
 }
 
 void BridgeController::requestOpenFolderDialog() {
@@ -3277,19 +3581,32 @@ int run_automated_self_test(QQuickWindow *win, BridgeController *ctrl) {
     send_key(win, Qt::Key_F1, Qt::AltModifier);
     if (ctrl->treeVisible() || ctrl->treeFocused()) return fail("Alt+F1 from focused must hide tree");
 
+    // The aggregates pane has the same three states
+    ctrl->toggleAggregatesFocus();
+    if (!ctrl->aggregatesVisible() || !ctrl->aggregatesFocused()) return fail("Alt+F2 from hidden must show & focus the aggregates");
+    ctrl->setAggregatesFocused(false);
+    if (!ctrl->aggregatesVisible() || ctrl->aggregatesFocused()) return fail("The aggregates pane should stay visible when unfocused");
+    ctrl->toggleAggregatesFocus();
+    if (!ctrl->aggregatesFocused()) return fail("Alt+F2 from shown+unfocused must focus the aggregates");
+    ctrl->toggleAggregatesFocus();
+    if (ctrl->aggregatesVisible() || ctrl->aggregatesFocused()) return fail("Alt+F2 from focused must hide the aggregates");
+
     // Custom shortcuts: any number, defaults switchable, conflicts reassigned
     const QString refreshName = QStringLiteral("refresh");
     QAction *refreshAction = ctrl->actionCollection()->action(refreshName);
+    const QList<QKeySequence> defaultShortcuts = refreshAction->shortcuts(); // F5, and KDE's other Reload keys
     ctrl->addShortcut(refreshName, QKeySequence(Qt::Key_X));
     ctrl->addShortcut(refreshName, QKeySequence(Qt::Key_Y));
     ctrl->addShortcut(refreshName, QKeySequence(Qt::Key_R));
-    ctrl->setDefaultShortcutEnabled(refreshName, QStringLiteral("F5"), false);
+    for (const QKeySequence &key : defaultShortcuts) {
+        ctrl->setDefaultShortcutEnabled(refreshName, key.toString(QKeySequence::PortableText), false);
+    }
     if (refreshAction->shortcuts().size() != 3) return fail("Expected three custom shortcuts");
     if (!ctrl->shortcutLabel(QStringLiteral("toggle_recursive")).isEmpty()) {
         return fail("A reassigned shortcut should leave its old action");
     }
     ctrl->resetAllShortcuts();
-    if (refreshAction->shortcuts() != QList<QKeySequence>{QKeySequence(Qt::Key_F5)}) {
+    if (refreshAction->shortcuts() != defaultShortcuts) {
         return fail("Reset did not restore the default shortcut");
     }
 

@@ -150,6 +150,13 @@ impl AppCore {
                     let current = self.builder().options;
                     if built.options == current && built.listing_epoch >= self.applied_epoch {
                         self.apply_built(built);
+                        // If the filter dropped everything selected, start over at the top
+                        if std::mem::take(&mut self.filter_reselect)
+                            && self.total_selected_count() == 0
+                        {
+                            self.initial = Some(InitialSelection::default());
+                            self.apply_initial_selection();
+                        }
                         self.rebuild_file_tree();
                         applied = true;
                     } else {
@@ -234,6 +241,7 @@ impl AppCore {
                 show_empty_folders: self.show_empty_folders,
                 show_hidden: self.show_hidden,
                 search_query: self.search_query.clone(),
+                search_mode: self.search_mode,
                 flattened,
                 aggregate: self.aggregate.clone(),
                 revision_epoch: self.revision_epoch,

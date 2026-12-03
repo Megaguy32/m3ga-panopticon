@@ -9,6 +9,8 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
+use crate::aggregates::AggregateBook;
+use crate::filter::{Filter, FilterMode};
 use crate::model::{
     folder_name, is_inside, join, Aggregate, InitialSelection, Place, AGGREGATE_PATH,
 };
@@ -293,6 +295,7 @@ struct ViewState {
     collapsed: HashSet<String>,
     flattened: HashSet<String>,
     search_query: String,
+    search_mode: FilterMode,
     sections: Vec<FolderSection>,
     photos: Vec<PhotoEntry>,
     selected_photos: HashSet<usize>,
@@ -337,6 +340,8 @@ pub struct AppCore {
     pub listings: im::HashMap<Arc<str>, Arc<Listing>>,
     /// Listings have arrived that the model does not show yet
     pub refresh_pending: bool,
+    /// A filter change is being built: when it arrives and nothing is selected, start at the top
+    pub filter_reselect: bool,
     /// The first build after switching folders asks again for what it shows, since
     /// listings kept from an earlier visit may have gone stale
     pub reverify: bool,
@@ -377,6 +382,7 @@ pub struct AppCore {
     pub show_empty_folders: bool,
     pub show_hidden: bool,
     pub search_query: String,
+    pub search_mode: FilterMode,
 
     pub sections: Vec<FolderSection>,
     pub photos: Vec<PhotoEntry>,
@@ -424,6 +430,9 @@ pub struct AppCore {
     pub tree_expanded: HashSet<String>,
     pub tree_current_index: i32,
 
+    /// The aggregates made so far (kept across sessions)
+    pub aggregate_book: AggregateBook,
+
     // Directory history (Alt+Left / Alt+Right)
     history: Vec<Location>,
     history_pos: isize,
@@ -456,6 +465,7 @@ impl AppCore {
             intake: crate::intake::Intake::default(),
             listings: im::HashMap::new(),
             refresh_pending: false,
+            filter_reselect: false,
             reverify: false,
             build_state: Arc::default(),
             dirty: Arc::default(),
@@ -480,6 +490,7 @@ impl AppCore {
             show_empty_folders: false,
             show_hidden: false,
             search_query: String::new(),
+            search_mode: FilterMode::default(),
             sections: Vec::new(),
             photos: Vec::new(),
             rows: Vec::new(),
@@ -509,6 +520,7 @@ impl AppCore {
             tree_rows: Vec::new(),
             tree_expanded: HashSet::new(),
             tree_current_index: 0,
+            aggregate_book: AggregateBook::default(),
             history: Vec::new(),
             history_pos: -1,
             view_scroll: 0.0,
@@ -730,7 +742,7 @@ impl AppCore {
         self.tree_top_override = None;
         self.root_path = root.clone();
         self.aggregate = aggregate;
-        self.search_query.clear();
+        // The filter stays: it belongs to the window, not to a folder
         self.cleared_selection_banner_visible = false;
         self.view_scroll = 0.0;
         self.restore_scroll = None;
@@ -817,11 +829,33 @@ impl AppCore {
             recursive,
         };
         let root = self.root_path.clone();
+        self.aggregate_book.add(&root, &spec);
         self.save_view_state();
         self.push_history(&root, Some(spec.clone()));
         self.view_mode = ViewMode::Overview;
         self.show_folder(root, Some(spec), None, None);
         true
+    }
+
+    /// Shows a saved aggregate again, as a step that Back returns from
+    pub fn open_aggregate(&mut self, id: u64) -> bool {
+        let Some(saved) = self.aggregate_book.get(id).cloned() else {
+            return false;
+        };
+        if !Path::new(&saved.root).is_dir() {
+            return false;
+        }
+        self.save_view_state();
+        self.push_history(&saved.root, Some(saved.spec.clone()));
+        self.view_mode = ViewMode::Overview;
+        self.show_folder(saved.root, Some(saved.spec), None, None);
+        true
+    }
+
+    /// The saved aggregate on show, if the view is one
+    pub fn current_aggregate_id(&self) -> Option<u64> {
+        let spec = self.aggregate.as_ref()?;
+        self.aggregate_book.id_of(&self.root_path, spec)
     }
 
     fn push_history(&mut self, root: &str, aggregate: Option<Aggregate>) {
@@ -846,6 +880,7 @@ impl AppCore {
             collapsed: self.collapsed_folders.clone(),
             flattened: self.flattened_folders.clone(),
             search_query: self.search_query.clone(),
+            search_mode: self.search_mode,
             sections: self.sections.clone(),
             photos: self.photos.clone(),
             selected_photos: self.selected_photos.clone(),
@@ -879,7 +914,9 @@ impl AppCore {
         self.aggregate = aggregate;
         self.collapsed_folders = state.collapsed;
         self.flattened_folders = state.flattened;
-        self.search_query = state.search_query;
+        // The snapshot was built with the filter of its day; the filter now in force wins
+        let stale =
+            state.search_query != self.search_query || state.search_mode != self.search_mode;
         self.sections = state.sections;
         self.photos = state.photos;
         self.selected_photos = state.selected_photos;
@@ -908,7 +945,7 @@ impl AppCore {
         for dir in shown {
             self.want(&dir);
         }
-        if state.epoch != self.listing_epoch || self.blocking {
+        if stale || state.epoch != self.listing_epoch || self.blocking {
             self.refresh_model();
         }
         self.tree_expanded = state.tree_expanded;
@@ -1066,12 +1103,43 @@ impl AppCore {
             return;
         }
         self.search_query = query.to_string();
-        self.refresh_model();
-        // If the filter dropped everything selected, start over at the top.
-        if self.total_selected_count() == 0 {
-            self.initial = Some(InitialSelection::default());
+        self.apply_filter_change();
+    }
+
+    /// Shows the effect of a changed filter. In a big tree a build takes seconds, so it is
+    /// made on a worker (the view keeps showing what it had, and the keyboard keeps working,
+    /// until it arrives); a build made for a filter that has since changed is dropped.
+    fn apply_filter_change(&mut self) {
+        if self.blocking {
             self.refresh_model();
+            // If the filter dropped everything selected, start over at the top.
+            if self.total_selected_count() == 0 {
+                self.initial = Some(InitialSelection::default());
+                self.refresh_model();
+            }
+        } else {
+            self.refresh_pending = true;
+            self.filter_reselect = true;
         }
+    }
+
+    pub fn set_search_mode(&mut self, mode: FilterMode) {
+        if mode == self.search_mode {
+            return;
+        }
+        self.search_mode = mode;
+        if self.search_query.trim().is_empty() {
+            return;
+        }
+        self.apply_filter_change();
+    }
+
+    /// Why the filter text is not a valid pattern, if it is not
+    pub fn search_error(&self) -> String {
+        Filter::new(&self.search_query, self.search_mode)
+            .error()
+            .unwrap_or_default()
+            .to_string()
     }
 
     pub fn toggle_recursive(&mut self) {
@@ -2505,6 +2573,37 @@ mod tests {
         );
     }
 
+    /// Typing in the filter over a huge tree: `cargo test --release filter_typing_cost -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn filter_typing_cost() {
+        let base = env::temp_dir().join(format!("panopticon_perf_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        for d in 0..3000 {
+            let dir = base.join(format!("d{}/e{}", d % 60, d));
+            fs::create_dir_all(&dir).unwrap();
+            for f in 0..60 {
+                fs::write(dir.join(format!("img_{f:03}.jpg")), b"x").unwrap();
+            }
+        }
+        let mut core = AppCore::new(["jpg".to_string()].into_iter().collect());
+        core.blocking = true;
+        core.init_target(Some(base.to_str().unwrap()));
+        println!("photos: {}", core.photos.len());
+        for q in [
+            "j", "jp", "jpg", "jpgg", "jpggg", "jpgggg", "", "img_01", "img_012",
+        ] {
+            let t = std::time::Instant::now();
+            core.set_search_query(q);
+            println!(
+                "{q:>8}: {:>6.1} ms, {} photos",
+                t.elapsed().as_secs_f64() * 1000.0,
+                core.photos.len()
+            );
+        }
+        let _ = fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn test_select_all_band_and_parent_folder() {
         let base = env::temp_dir().join(format!("panopticon_band_test_{}", std::process::id()));
@@ -2733,6 +2832,22 @@ mod tests {
         wait(&mut core);
         assert_eq!(core.photos.len(), 2);
 
+        // Both are kept, newest first; one can be renamed and opened again from the list
+        assert_eq!(core.aggregate_book.items.len(), 2);
+        let newest = core.current_aggregate_id().unwrap();
+        assert_eq!(core.aggregate_book.items[0].id, newest);
+        let older = core.aggregate_book.items[1].id;
+        assert!(core.aggregate_book.rename(older, "Mixed"));
+        assert!(core.go_back());
+        wait(&mut core);
+        assert!(
+            core.current_aggregate_id().is_none() || core.current_aggregate_id() != Some(newest)
+        );
+        assert!(core.open_aggregate(older));
+        wait(&mut core);
+        assert_eq!(core.photos.len(), 4);
+        assert_eq!(core.current_aggregate_id(), Some(older));
+
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -2817,13 +2932,40 @@ mod tests {
         let at = core.current_photo().map(|p| p.file_path.to_string());
         assert_eq!(at.as_deref(), Some(wanted.as_str()));
 
-        // Words of a filter may fall on the folder and the file name
-        core.set_search_query("holiday 03");
+        // A filter is read against the path below the prime folder
+        core.set_search_query("other/holiday_03");
         wait(&mut core);
         assert_eq!(core.photos.len(), 1);
-        core.set_search_query("sub 02");
+        core.set_search_query("sub.*02"); // a regular expression, by default
         wait(&mut core);
         assert_eq!(core.photos.len(), 1);
+        core.set_search_mode(FilterMode::Fixed);
+        wait(&mut core);
+        assert_eq!(core.photos.len(), 0); // `.*` is only text now
+        core.set_search_mode(FilterMode::Glob);
+        core.set_search_query("*_0[12].png");
+        wait(&mut core);
+        assert_eq!(core.photos.len(), 2);
+        core.set_search_mode(FilterMode::Regex);
+        core.set_search_query("(");
+        wait(&mut core);
+        assert!(!core.search_error().is_empty());
+        assert_eq!(core.photos.len(), 4); // a pattern that does not parse hides nothing
+        core.set_search_query("");
+        wait(&mut core);
+
+        // The filter stays when the prime folder changes
+        core.set_search_query("holiday");
+        wait(&mut core);
+        let wanted = core.root_path.clone();
+        assert!(core.load_directory(&format!("{wanted}/sub"), true, None, None));
+        wait(&mut core);
+        assert_eq!(core.search_query, "holiday");
+        assert_eq!(core.photos.len(), 2);
+        assert!(core.go_back()); // the snapshot is shown with the filter now in force
+        wait(&mut core);
+        assert_eq!(core.search_query, "holiday");
+        assert_eq!(core.photos.len(), 3);
         core.set_search_query("");
         wait(&mut core);
 

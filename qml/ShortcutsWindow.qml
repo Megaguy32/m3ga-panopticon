@@ -94,6 +94,14 @@ Window {
             placeholderText: "Search commands or shortcuts…"
             delaySearch: false
             onTextChanged: shortcutsWindow.updateShown()
+            KeyNavigation.tab: list
+            Keys.onDownPressed: {
+                if (list.count > 0) {
+                    list.currentIndex = Math.max(0, list.currentIndex)
+                    list.forceActiveFocus()
+                }
+            }
+            Keys.onReturnPressed: Keys.downPressed(event)
         }
 
         Item {
@@ -109,10 +117,34 @@ Window {
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 model: shortcutsWindow.shownNames
+                // Up and Down walk the commands; Enter or Space opens one, Right and Left open and close it
+                activeFocusOnTab: true
+                keyNavigationEnabled: true
+                currentIndex: 0
+                onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
+                function toggleCurrent(open) {
+                    const name = shortcutsWindow.shownNames[currentIndex]
+                    if (name === undefined)
+                        return
+                    const isOpen = shortcutsWindow.expandedName === name
+                    shortcutsWindow.expandedName = (open === undefined ? !isOpen : open) ? name : ""
+                }
+                Keys.onUpPressed: (event) => {
+                    if (currentIndex <= 0)
+                        search.forceActiveFocus()
+                    else
+                        decrementCurrentIndex()
+                }
+                Keys.onReturnPressed: toggleCurrent()
+                Keys.onEnterPressed: toggleCurrent()
+                Keys.onSpacePressed: toggleCurrent()
+                Keys.onRightPressed: toggleCurrent(true)
+                Keys.onLeftPressed: toggleCurrent(false)
 
                 delegate: ColumnLayout {
                     id: entry
                     required property string modelData
+                    required property int index
                     readonly property var info: shortcutsWindow.byName[modelData]
                     readonly property bool expanded: shortcutsWindow.expandedName === modelData
                     width: ListView.view.width
@@ -120,8 +152,12 @@ Window {
 
                     QQC2.ItemDelegate {
                         Layout.fillWidth: true
-                        highlighted: entry.expanded
-                        onClicked: shortcutsWindow.expandedName = entry.expanded ? "" : entry.info.name
+                        focusPolicy: Qt.NoFocus // the list holds the keyboard
+                        highlighted: list.activeFocus && list.currentIndex === entry.index
+                        onClicked: {
+                            list.currentIndex = entry.index
+                            shortcutsWindow.expandedName = entry.expanded ? "" : entry.info.name
+                        }
 
                         contentItem: RowLayout {
                             spacing: Kirigami.Units.smallSpacing

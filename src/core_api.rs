@@ -120,8 +120,22 @@ pub mod ffi {
         fn enter_subfolder(core: &mut AppCore) -> bool;
         fn refresh(core: &mut AppCore);
         fn set_search_query(core: &mut AppCore, query: &QString);
+        fn search_mode(core: &AppCore) -> i32;
+        fn set_search_mode(core: &mut AppCore, mode: i32);
+        fn search_error(core: &AppCore) -> QString;
         fn in_aggregate(core: &AppCore) -> bool;
         fn aggregate_selection(core: &mut AppCore, recursive: bool) -> bool;
+        // ── Saved aggregates (newest first)
+        fn aggregate_count(core: &AppCore) -> i32;
+        fn aggregate_id(core: &AppCore, row: i32) -> i64;
+        fn aggregate_name(core: &AppCore, row: i32) -> QString;
+        fn aggregate_summary(core: &AppCore, row: i32) -> QString;
+        fn aggregate_root(core: &AppCore, row: i32) -> QString;
+        fn aggregate_created_ms(core: &AppCore, row: i32) -> i64;
+        fn current_aggregate_id(core: &AppCore) -> i64;
+        fn open_aggregate(core: &mut AppCore, id: i64) -> bool;
+        fn rename_aggregate(core: &mut AppCore, id: i64, name: &QString) -> bool;
+        fn delete_aggregate(core: &mut AppCore, id: i64) -> bool;
 
         // ── Listing options and loading
         fn is_viewer_mode(core: &AppCore) -> bool;
@@ -346,6 +360,18 @@ fn refresh(core: &mut AppCore) {
     core.rescan_current_root()
 }
 
+fn search_mode(core: &AppCore) -> i32 {
+    core.search_mode.index()
+}
+
+fn set_search_mode(core: &mut AppCore, mode: i32) {
+    core.set_search_mode(crate::filter::FilterMode::from_index(mode));
+}
+
+fn search_error(core: &AppCore) -> QString {
+    qs(&core.search_error())
+}
+
 fn set_search_query(core: &mut AppCore, query: &QString) {
     core.set_search_query(&String::from(query));
 }
@@ -356,6 +382,52 @@ fn in_aggregate(core: &AppCore) -> bool {
 
 fn aggregate_selection(core: &mut AppCore, recursive: bool) -> bool {
     core.aggregate_selection(recursive)
+}
+
+fn aggregate_count(core: &AppCore) -> i32 {
+    core.aggregate_book.items.len() as i32
+}
+
+fn aggregate_at(core: &AppCore, row: i32) -> Option<&crate::aggregates::SavedAggregate> {
+    usize::try_from(row)
+        .ok()
+        .and_then(|i| core.aggregate_book.items.get(i))
+}
+
+fn aggregate_id(core: &AppCore, row: i32) -> i64 {
+    aggregate_at(core, row).map_or(-1, |a| a.id as i64)
+}
+
+fn aggregate_name(core: &AppCore, row: i32) -> QString {
+    qs(aggregate_at(core, row).map_or("", |a| a.name.as_str()))
+}
+
+fn aggregate_summary(core: &AppCore, row: i32) -> QString {
+    qs(&aggregate_at(core, row).map_or_else(String::new, |a| crate::aggregates::summary(&a.spec)))
+}
+
+fn aggregate_root(core: &AppCore, row: i32) -> QString {
+    qs(aggregate_at(core, row).map_or("", |a| a.root.as_str()))
+}
+
+fn aggregate_created_ms(core: &AppCore, row: i32) -> i64 {
+    aggregate_at(core, row).map_or(0, |a| a.created_ms)
+}
+
+fn current_aggregate_id(core: &AppCore) -> i64 {
+    core.current_aggregate_id().map_or(-1, |id| id as i64)
+}
+
+fn open_aggregate(core: &mut AppCore, id: i64) -> bool {
+    u64::try_from(id).is_ok_and(|id| core.open_aggregate(id))
+}
+
+fn rename_aggregate(core: &mut AppCore, id: i64, name: &QString) -> bool {
+    u64::try_from(id).is_ok_and(|id| core.aggregate_book.rename(id, &String::from(name)))
+}
+
+fn delete_aggregate(core: &mut AppCore, id: i64) -> bool {
+    u64::try_from(id).is_ok_and(|id| core.aggregate_book.remove(id))
 }
 
 // ── Listing options and loading ──────────────────────────────────────────────

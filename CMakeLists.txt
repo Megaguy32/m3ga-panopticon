@@ -42,6 +42,9 @@ add_executable(m3ga-panopticon
     cpp/photogrid.cpp cpp/photogrid.h
     cpp/photoview.cpp cpp/photoview.h cpp/momentum.h
     cpp/kineticscroller.cpp cpp/kineticscroller.h)
+# The C++ includes headers that Cargo's build generates (core_api.cxxqt.h): without this, a clean
+# build may compile the C++ before they exist
+add_dependencies(m3ga-panopticon cargo-build_panopticon_core)
 target_compile_definitions(m3ga-panopticon PRIVATE PANOPTICON_VERSION="${PROJECT_VERSION}")
 target_include_directories(m3ga-panopticon PRIVATE cpp)
 

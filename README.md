@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>See every photo in every folder at once.</b><br>
-  A recursive, <code>ls -R</code>-style photo overview for KDE Plasma: your whole tree on one scrolling screen,
+  A recursive, ls -R style photo overview for KDE Plasma: your whole tree on one scrolling screen,
   real file-manager operations, and a UI that never makes you wait.
 </p>
 
@@ -22,22 +22,51 @@
 
 Other viewers show one folder at a time. Panopticon shows **all of them, together**. Open a folder and every
 subfolder, however deep, becomes a section in one continuous view, with its photos laid out under it, exactly like
-`ls -R` but with pictures. Nothing is hidden behind a click.
+`ls -R` but with pictures. The minimap on the right shows every section, row and selection at a glance; drag it, or
+click to glide there.
 
-- **Whole trees, one view.** Scroll through hundreds of folders without opening any of them. The minimap on the right
-  shows every section, row and selection at a glance; drag it, or click to glide there.
-- **Fold, flatten, filter.** Collapse folders (`Alt+'`), flatten a subtree into one section (`Ctrl+Shift+F`), or
-  filter by words in file names and folder paths (`/`); the subfolder chips follow the filter.
-- **Select across folders.** Rubber-band, `Shift`/`Ctrl` click, `Ctrl+A`: a selection can span any number of folders
-  and everything you do next applies to all of it.
-- **Live.** Folders update as files change on disk, and Back returns to where you were, folded as you left it.
+### Filter
+
+Type `/` and every folder narrows at once. The filter reads a **regular expression** (default), a **glob** or
+**fixed text** against each photo's path; the (i) button explains the syntax and links the documentation. It stays as
+you change folder, and the subfolder chips follow it.
+
+![Typing a filter narrows every folder at once](docs/demo-filter.webp)
+
+### Select across folders, and get it back
+
+Rubber-band, `Shift`/`Ctrl` click, `Ctrl+A`: a selection can span any number of folders and everything you do next
+applies to all of it. Clear it by accident and a banner offers it back (`Ctrl+Shift+Z`); selection changes have
+undo and redo of their own.
+
+![Selecting five photos, clearing the selection by accident, and restoring it](docs/demo-recover.webp)
+
+### Flatten and aggregate
+
+Flatten (`Ctrl+Shift+F`) merges a folder and everything under it into one section. Aggregate (`Ctrl+G`) opens a flat
+view of whatever you have selected, from any number of folders, and `Alt+Left` returns to where you were.
+
+![Flattening a folder tree into one section, then aggregating two folders](docs/demo-flatten.webp)
+
+Folders can also be folded (`Alt+'`), update live as files change on disk, and Back returns to where you were, folded
+as you left it.
+
+### Aggregates keep their place
+
+Every aggregate you make is kept, newest first, in the **aggregates pane** (`Alt+F2`, the same three states as the
+folders panel: show and focus, focus, hide). Each entry reads *name, how long ago*: `Trip  12s ago`. `F2` renames it,
+`Enter` opens it again, `Delete` forgets it (the photos are never touched, an aggregate is only a list). They are kept
+in memory for the session, like thumbnails. `Alt+F3` returns to the main view.
+
+![Making two aggregates, naming one, and opening them again from the aggregates pane](docs/demo-aggregates.webp)
 
 ## Supa smooth
 
 The whole design serves one rule: **the interface never waits.** The goal is a steady 120 fps and a keyboard that
-always answers, on a 3,000-photo tree, on `/`, and on a slow USB drive.
+always answers, on a 3,000-photo tree, on `/`, and on a slow USB drive. Every demo on this page is a real recording
+of the running program in the Breeze Dark theme, at 60 frames a second.
 
-![Compounding touchpad flicks carry the view through the whole tree](docs/demo-scroll.gif)
+![Compounding touchpad flicks carry the view through the whole tree](docs/demo-scroll.webp)
 
 - **No photo is a widget.** The cards are drawn by Qt's scene graph straight from plain data, so the cost per frame
   does not grow with the number of photos, and a scroll moves a single transform.
@@ -58,27 +87,49 @@ always answers, on a 3,000-photo tree, on `/`, and on a slow USB drive.
 Panopticon does not pretend to manage files; it uses the same KDE machinery as Dolphin, so it behaves like the
 rest of your desktop.
 
-![Selecting photos across a folder, then KDE's rename and properties dialogs](docs/demo-fileops.gif)
+![Selecting photos across a folder, then KDE's rename and properties dialogs](docs/demo-fileops.webp)
 
 - **Drag and drop.** Drag any selection to another application, or onto a folder, a folders-panel entry or a
   breadcrumb, and you get Dolphin's *Move / Copy / Link* menu (or hold a modifier to choose). Dragging empty space
   draws a selection box.
+
+  ![Selecting three photos and dragging them onto a folder in the folders panel, then Copy Here](docs/demo-dragdrop.webp)
+
 - **Every operation goes through KIO.** Trash and delete with your system's confirmation settings, rename (including
   enumerating many files at once), create folder, paste and move with conflict handling and progress, properties,
   *Open with…*, *Show in file manager*, and **undo** through KDE's own undo manager.
 - **Clipboard that other apps understand.** Copy files, copy a path, or copy an image's pixels; cut and paste are
   Dolphin-compatible.
-- **Fits in.** Kirigami interface in your Breeze theme, shortcuts you can rebind in KDE's usual style, "Open with" from
-  Dolphin, and live updates through `KDirWatch`.
+- **Fits in.** Kirigami interface in your Breeze theme, shortcuts you can rebind in KDE's usual style (and KDE's
+  Common Actions shortcuts are honoured), "Open with" from Dolphin, and live updates through `KDirWatch`.
 
-## And a pixel-exact viewer
+## A pixel-exact viewer
 
 Press `Enter` on any photo. Zoom is nearest-neighbour and **stays locked as you step through photos**, with a 1 px grid
-and a live colour readout, for sprites, screenshots and anything where every pixel matters.
+and a live colour readout, for sprites, screenshots and anything where every pixel matters. A greyed-out trail in the
+breadcrumbs shows the way from the prime folder to the photo.
 
-![Zooming to 400% with the pixel grid, then stepping to the next photos](docs/demo-viewer.gif)
+![Zooming to 400% with the pixel grid, then stepping to the next photos](docs/demo-viewer.webp)
 
-![Typing a filter narrows every folder at once](docs/demo-filter.gif)
+## What it is for
+
+- **Culling a shoot that spans folders.** Two cameras, three days, one card dump per day: scroll it as a single
+  contact sheet, select the rejects across every folder at once and trash them in one go.
+- **Building a shortlist from everywhere.** Pick the best frames from a dozen folders, aggregate them, name the
+  aggregate "Client picks" and come back to it tomorrow; copy or drag the lot into one folder when it is final.
+- **Merging imports and spotting duplicates.** After copying phones and cards into one tree, flatten it and look
+  for the same shot twice; filter on `IMG_04\d\d` to line up one burst, whichever folder each frame landed in.
+- **Finding the photo whose folder you forgot.** One regex or glob over the whole tree, and the chips lead to the
+  folder it is in.
+- **Sprites, screenshots and UI checks.** Open a frame at 800% with the pixel grid, then step through the rest at
+  the same zoom and position: animation frames, icon sets, before and after screenshots, texture atlases.
+- **Timelapse, microscopy, astronomy and drone runs.** Thousands of frames in dated folders: the minimap is a film
+  strip, and the viewer keeps zoom and position so a focus drift or a hot pixel stands out frame to frame.
+- **Reviewing a pile of generated images.** Render or training outputs in one folder per run: flatten them,
+  filter by seed or run name, and compare runs side by side without opening anything.
+- **Rescuing an old drive.** Point it at a USB disk or NAS you no longer remember and see what is on it, in the
+  time it takes to scroll, while the slow disk is read in the background and never blocks the window; then move the
+  keepers with Dolphin's own Move / Copy menu.
 
 ## Install
 
@@ -116,8 +167,11 @@ m3ga-panopticon --zoom 800 sprite.png
 | | |
 |---|---|
 | `Ctrl+L` | edit the path |
-| `Ctrl+F` or `/` | filter by file name or folder |
+| `Ctrl+F` or `/` | filter (regex, glob or fixed text) |
 | `Alt+F1` | folders panel |
+| `Alt+F2` | aggregates panel |
+| `Alt+F3` | back to the main view |
+| `Ctrl+G` | aggregate the selection |
 | `Alt+Up` | move the prime folder up |
 | `Enter` | open the photo or folder |
 | `Alt+'` | fold or unfold folders |
@@ -125,36 +179,11 @@ m3ga-panopticon --zoom 800 sprite.png
 | `Alt+M` | application menu |
 | `Ctrl+Alt+,` | edit every shortcut |
 
-## Design in one paragraph
+## More
 
-The UI thread is sacred. Anything that touches the disk, decodes an image or walks a tree runs somewhere else,
-at a lower priority than the interface, and anything on screen is drawn from plain data in one pass. The engine
-(scanning, the section model, selection and undo, the filter) is Rust and tested with `cargo test`; everything
-that touches Qt and KDE is C++; the chrome is QML. [DevJournal.md](DevJournal.md) tells the story: what was tried,
-what was measured, what was thrown away and why.
-
-## Development
-
-```bash
-cargo test --release                       # the engine's unit and integration tests
-cargo fmt && cargo clippy --release        # keep it tidy
-./build/bin/m3ga-panopticon --self-test    # end-to-end UI test (run it offscreen: QT_QPA_PLATFORM=offscreen)
-PANOPTICON_PROFILE=1 ./build/bin/m3ga-panopticon ~/Pictures   # per-thread timing, overruns, stalls
-```
-
-Other switches: `PANOPTICON_MEMORY_BUDGET_MIB=N` forces the memory budget, `PANOPTICON_FAKE_LOW_MEMORY=1` forces
-the low-memory path, `PANOPTICON_NO_COMPRESSED_THUMBS=1` turns off BC7. See [CONTRIBUTING.md](CONTRIBUTING.md).
-
-### Layout
-
-| Path | What |
-|---|---|
-| `src/` | the Rust engine: `core.rs` (state and commands), `model.rs`, `builder.rs` (sections, rows, filter), `scan.rs` and `intake.rs` (listing threads), `grid.rs`, and the CXX-Qt bridge `core_api.rs` |
-| `cpp/` | the Qt and KDE side: `bridge.cpp` (KIO, actions, providers), `photogrid.cpp` and `cardlayer.cpp` (the scene-graph grid), `photoview.cpp` (the viewer), `momentum.h` (touchpad), `memorypressure.h`, `bc7.h` |
-| `qml/` | window, pages, menus and dialogs, compiled ahead of time into a QML module |
-| `icons/` | the Lookout icon, full colour and symbolic |
-| `packaging/` | distribution packaging |
-| `docs/` | usage guide and screenshots |
+[docs/USAGE.md](docs/USAGE.md) lists every feature and shortcut. [DevJournal.md](DevJournal.md) tells the story: the
+philosophy, what was tried, measured and thrown away, and why. [CONTRIBUTING.md](CONTRIBUTING.md) covers building,
+testing and the code layout.
 
 ## License
 

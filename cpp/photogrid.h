@@ -110,6 +110,8 @@ public:
     Q_INVOKABLE void folderActivated(const QString &path);
     Q_INVOKABLE void toggleCollapsed(const QString &path);
     Q_INVOKABLE void openFolder(const QString &path);
+    // The first subfolder chip on show, or an empty string
+    Q_INVOKABLE QString firstChipPath() const;
     Q_INVOKABLE void togglePhotoSelected(int index);
     Q_INVOKABLE void toggleFolderSelected(const QString &path);
     // The menu of whatever the cursor is on (the Menu key)

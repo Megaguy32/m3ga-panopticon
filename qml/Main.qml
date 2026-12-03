@@ -27,6 +27,8 @@ Kirigami.ApplicationWindow {
     readonly property bool modalOpen: settingsDialog.visible
                                       || pasteDestDialog.visible
                                       || appMenu.visible
+                                      || filterModeMenu.visible
+                                      || filterHelpMenu.visible
                                       || shortcutsWindow.visible
                                       || treeMenuOpen
                                       || overviewPage.contextMenuOpen
@@ -252,6 +254,14 @@ Kirigami.ApplicationWindow {
             onTriggered: AppController.toggleFileTreeFocus()
         },
         Kirigami.Action {
+            icon.name: "view-list-icons"
+            text: "Aggregates"
+            tooltip: rootWin.sc("Toggle / Focus the Aggregates Panel", "toggle_aggregates")
+            checkable: true
+            checked: AppController.aggregatesVisible
+            onTriggered: AppController.toggleAggregatesFocus()
+        },
+        Kirigami.Action {
             icon.name: "go-previous"
             text: "Back"
             tooltip: rootWin.sc("Back in Folder History", "go_back")
@@ -460,6 +470,7 @@ Kirigami.ApplicationWindow {
         AppMenu {
             title: "&View"
             ActionItem { command: "toggle_tree"; checkable: true; checked: AppController.treeVisible }
+            ActionItem { command: "toggle_aggregates"; checkable: true; checked: AppController.aggregatesVisible }
             ActionItem { command: "toggle_tree_top"; checkable: true; checked: AppController.treeTopIsFsRoot }
             ActionItem { command: "toggle_recursive"; checkable: true; checked: AppController.recursive }
             ActionItem { command: "toggle_empty"; checkable: true; checked: AppController.showEmptyFolders }
@@ -641,6 +652,52 @@ Kirigami.ApplicationWindow {
                                 }
                             }
                         }
+
+                        // While viewing a photo: the way on from the prime folder to the photo, greyed out
+                        Repeater {
+                            model: {
+                                const root = AppController.rootPath
+                                const file = AppController.currentFilePath
+                                if (AppController.viewMode !== "viewer" || root.length === 0
+                                        || !file.startsWith(root + "/"))
+                                    return []
+                                const parts = file.substring(root.length + 1).split("/")
+                                const out = []
+                                let path = root
+                                for (let i = 0; i < parts.length; i++) {
+                                    path += "/" + parts[i]
+                                    out.push({ label: parts[i], path: path, isFile: i === parts.length - 1 })
+                                }
+                                return out
+                            }
+
+                            delegate: Row {
+                                required property var modelData
+                                height: crumbRow.height
+                                spacing: 2
+                                opacity: 0.55
+
+                                Kirigami.Icon {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    source: "arrow-right"
+                                    width: Kirigami.Units.iconSizes.small
+                                    height: Kirigami.Units.iconSizes.small
+                                }
+                                QQC2.ToolButton {
+                                    focusPolicy: Qt.NoFocus
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: modelData.label
+                                    font.italic: modelData.isFile
+                                    // The photo itself is where you are; the folders on the way can be opened
+                                    onClicked: {
+                                        if (modelData.isFile)
+                                            return
+                                        const targetPath = modelData.path
+                                        Qt.callLater(function() { AppController.openDirectory(targetPath) })
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -692,12 +749,49 @@ Kirigami.ApplicationWindow {
                     }
                 }
 
+                // How the filter reads its text: regular expression, glob or fixed text
+                QQC2.ToolButton {
+                    id: filterModeButton
+                    visible: AppController.viewMode === "overview"
+                    readonly property var names: ["Regex", "Glob", "Text"]
+                    text: names[AppController.searchMode] + " ▾"
+                    onClicked: filterModeMenu.popup(filterModeButton, 0, filterModeButton.height)
+                    QQC2.ToolTip.visible: hovered && !filterModeMenu.visible
+                    QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                    QQC2.ToolTip.text: "How the filter reads what you type"
+                    QQC2.Menu {
+                        id: filterModeMenu
+                        QQC2.MenuItem {
+                            text: "Regular expression"
+                            checkable: true
+                            checked: AppController.searchMode === 0
+                            onTriggered: { AppController.setSearchMode(0); rootWin.restoreCanvasFocus() }
+                        }
+                        QQC2.MenuItem {
+                            text: "Glob pattern"
+                            checkable: true
+                            checked: AppController.searchMode === 1
+                            onTriggered: { AppController.setSearchMode(1); rootWin.restoreCanvasFocus() }
+                        }
+                        QQC2.MenuItem {
+                            text: "Fixed text"
+                            checkable: true
+                            checked: AppController.searchMode === 2
+                            onTriggered: { AppController.setSearchMode(2); rootWin.restoreCanvasFocus() }
+                        }
+                    }
+                }
+
                 Kirigami.SearchField {
                     id: searchField
+                    objectName: "searchField"
                     visible: AppController.viewMode === "overview"
                     Layout.preferredWidth: 200
-                    placeholderText: "Filter photos…"
+                    placeholderText: ["Filter: regular expression…", "Filter: glob pattern…", "Filter: text…"][AppController.searchMode]
                     delaySearch: false
+                    color: AppController.searchError.length > 0 ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.textColor
+                    QQC2.ToolTip.visible: AppController.searchError.length > 0 && activeFocus
+                    QQC2.ToolTip.text: AppController.searchError
                     onTextChanged: {
                         if (text !== AppController.searchQuery) {
                             AppController.setSearchQuery(text)
@@ -710,6 +804,42 @@ Kirigami.ApplicationWindow {
                         rootWin.restoreCanvasFocus()
                     }
                     Keys.onReturnPressed: rootWin.restoreCanvasFocus()
+                    Keys.onDownPressed: rootWin.restoreCanvasFocus()
+                }
+
+                // The little (i): hover for the short version, click for the documentation
+                QQC2.ToolButton {
+                    id: filterHelpButton
+                    visible: AppController.viewMode === "overview"
+                    icon.name: "help-contextual"
+                    display: QQC2.AbstractButton.IconOnly
+                    text: "About the filter"
+                    onClicked: filterHelpMenu.popup(filterHelpButton, 0, filterHelpButton.height)
+                    QQC2.ToolTip.visible: hovered && !filterHelpMenu.visible
+                    QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                    QQC2.ToolTip.text: AppController.searchMode === 0
+                        ? "Regular expression, matched anywhere in a photo's path below this folder, ignoring case.\nExample: holiday/.*_0[1-3]  ·  \\.png$  ·  (coast|woods)\nClick for the documentation."
+                        : AppController.searchMode === 1
+                        ? "Glob pattern: * any run of characters, ? one character, [abc] a set, [!abc] not in the set.\nWith a wildcard it must match the whole file name or path.\nClick for the documentation."
+                        : "Fixed text, found anywhere in a photo's path below this folder, ignoring case.\nClick for the documentation."
+                    QQC2.Menu {
+                        id: filterHelpMenu
+                        QQC2.MenuItem {
+                            text: "Regular expressions (KDE documentation)"
+                            icon.name: "help-contents"
+                            onTriggered: Qt.openUrlExternally("https://docs.kde.org/trunk_kf6/en/kate/katepart/regular-expressions.html")
+                        }
+                        QQC2.MenuItem {
+                            text: "Regular expression syntax used here (Rust regex)"
+                            icon.name: "help-contents"
+                            onTriggered: Qt.openUrlExternally("https://docs.rs/regex/latest/regex/#syntax")
+                        }
+                        QQC2.MenuItem {
+                            text: "Glob patterns (wildcards)"
+                            icon.name: "help-contents"
+                            onTriggered: Qt.openUrlExternally("https://doc.qt.io/qt-6/qregularexpression.html#wildcardToRegularExpression")
+                        }
+                    }
                 }
 
                 // Zoom of the whole view, and next to it the extra factor for images
@@ -798,7 +928,7 @@ Kirigami.ApplicationWindow {
         readonly property int shownBottom: Math.round(paneResizer.bottomHeight)
 
         function focusedPane() {
-            if (AppController.treeFocused)
+            if (AppController.treeFocused || AppController.aggregatesFocused)
                 return "tree"
             if (AppController.pendingPath.length > 0)
                 return "location"
@@ -808,7 +938,7 @@ Kirigami.ApplicationWindow {
                     return "location"
                 if (item === statusBar)
                     return "status"
-                if (item === fileTreeSidebar)
+                if (item === fileTreeSidebar || item === aggregatePane)
                     return "tree"
                 if (item === overviewPage.minimapItem)
                     return "map"
@@ -826,7 +956,7 @@ Kirigami.ApplicationWindow {
             id: paneResizer
             panes: ({ location: locationBar, tree: fileTreeSidebar, main: mainViews,
                       map: overviewPage.minimapItem, status: statusBar })
-            treeShown: AppController.treeVisible
+            treeShown: canvasStage.leftShown
             mapShown: AppController.viewMode === "overview"
             rowWidth: canvasStage.width
             columnHeight: canvasStage.height + locationBar.height + statusBar.height
@@ -841,6 +971,13 @@ Kirigami.ApplicationWindow {
             anchors.fill: parent
             focus: true
 
+            // The left column holds the folders panel and the aggregates pane (either, or both)
+            readonly property bool leftShown: AppController.treeVisible || AppController.aggregatesVisible
+            readonly property real leftWidth: leftShown ? Math.min(mainPage.shownTree, width - 220) : 0
+            // With both shown the aggregates take the lower part; alone, the whole column
+            readonly property real aggregatesHeight: !AppController.aggregatesVisible ? 0
+                : (AppController.treeVisible ? Math.max(Kirigami.Units.gridUnit * 9, Math.round(height * 0.34)) : height)
+
             // ── Dolphin-style Folders Panel (Alt+F1 3-state) ─────────────────
             Rectangle {
                 id: fileTreeSidebar
@@ -854,8 +991,8 @@ Kirigami.ApplicationWindow {
                     NumberAnimation { duration: Kirigami.Units.longDuration; easing.type: Easing.OutCubic }
                 }
                 visible: AppController.treeVisible
-                height: parent.height
-                width: visible ? Math.min(mainPage.shownTree, parent.width - 220) : 0
+                height: parent.height - canvasStage.aggregatesHeight
+                width: visible ? canvasStage.leftWidth : 0
                 Kirigami.Theme.colorSet: Kirigami.Theme.View
                 Kirigami.Theme.inherit: false
                 color: Kirigami.Theme.backgroundColor
@@ -1117,10 +1254,231 @@ Kirigami.ApplicationWindow {
                 }
             }
 
+            // ── The Aggregates Pane (Alt+F2, the same three states as the folders panel) ──
+            Rectangle {
+                id: aggregatePane
+                objectName: "aggregatePane"
+                visible: AppController.aggregatesVisible
+                x: 0
+                y: parent.height - height
+                width: canvasStage.leftWidth
+                height: canvasStage.aggregatesHeight
+                Kirigami.Theme.colorSet: Kirigami.Theme.View
+                Kirigami.Theme.inherit: false
+                color: Kirigami.Theme.backgroundColor
+
+                // The age of each aggregate, kept current while the pane is on show
+                property real now: Date.now()
+                Timer {
+                    interval: 1000
+                    running: aggregatePane.visible
+                    repeat: true
+                    onTriggered: aggregatePane.now = Date.now()
+                }
+                function ago(created) {
+                    const s = Math.max(0, Math.floor((now - created) / 1000))
+                    if (s < 60) return s + "s ago"
+                    if (s < 3600) return Math.floor(s / 60) + "m ago"
+                    if (s < 86400) return Math.floor(s / 3600) + "h ago"
+                    return Math.floor(s / 86400) + "d ago"
+                }
+
+                Kirigami.Separator {
+                    visible: AppController.treeVisible
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                }
+
+                AppMenu {
+                    id: aggregateMenu
+                    onVisibleChanged: rootWin.treeMenuOpen = visible
+                    QQC2.MenuItem {
+                        text: "Open"
+                        icon.name: "view-list-icons"
+                        onTriggered: Qt.callLater(function() { AppController.aggregateOpenRow(AppController.aggregateCurrent) })
+                    }
+                    QQC2.MenuItem {
+                        text: "Rename…"
+                        icon.name: "edit-rename"
+                        onTriggered: Qt.callLater(function() { AppController.aggregateRequestRename() })
+                    }
+                    QQC2.MenuItem {
+                        text: "Delete"
+                        icon.name: "edit-delete"
+                        onTriggered: Qt.callLater(function() { AppController.aggregateDeleteRow(AppController.aggregateCurrent) })
+                    }
+                }
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    spacing: 0
+
+                    QQC2.ToolBar {
+                        Layout.fillWidth: true
+                        RowLayout {
+                            anchors.fill: parent
+                            spacing: Kirigami.Units.smallSpacing
+                            Kirigami.Heading {
+                                level: 4
+                                text: "Aggregates"
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                                Layout.leftMargin: Kirigami.Units.smallSpacing
+                            }
+                            QQC2.ToolButton {
+                                focusPolicy: Qt.NoFocus
+                                text: "Close Panel"
+                                display: QQC2.AbstractButton.IconOnly
+                                icon.name: "window-close"
+                                QQC2.ToolTip.visible: hovered || visualFocus
+                                QQC2.ToolTip.text: rootWin.sc("Close Panel", "toggle_aggregates")
+                                onClicked: AppController.setAggregatesVisible(false)
+                            }
+                        }
+                    }
+
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+
+                        QQC2.ScrollView {
+                            anchors.fill: parent
+
+                            ListView {
+                                id: aggregateListView
+                                objectName: "aggregateListView"
+                                readonly property bool navList: true
+                                clip: true
+                                boundsBehavior: Flickable.StopAtBounds
+                                model: AppController.aggregates
+                                currentIndex: -1
+
+                                function revealCurrent() {
+                                    const row = AppController.aggregateCurrent
+                                    if (visible && row >= 0 && row < count)
+                                        positionViewAtIndex(row, ListView.Contain)
+                                }
+                                Connections {
+                                    target: AppController
+                                    function onAggregatesStateChanged() { Qt.callLater(aggregateListView.revealCurrent) }
+                                    function onAggregateRenameRequested(row) {
+                                        const item = aggregateListView.itemAtIndex(row)
+                                        if (item)
+                                            item.startEditing()
+                                    }
+                                }
+
+                                delegate: QQC2.ItemDelegate {
+                                    id: aggRow
+                                    required property int index
+                                    required property var modelData
+                                    property bool editing: false
+                                    readonly property bool active: modelData.id === AppController.activeAggregate
+                                    readonly property color textColor: highlighted || down
+                                                                       ? Kirigami.Theme.highlightedTextColor
+                                                                       : Kirigami.Theme.textColor
+
+                                    function startEditing() {
+                                        editing = true
+                                        nameEdit.text = modelData.name
+                                        nameEdit.forceActiveFocus()
+                                        nameEdit.selectAll()
+                                    }
+                                    function finishEditing(save) {
+                                        if (!editing)
+                                            return
+                                        editing = false
+                                        const row = index
+                                        const name = nameEdit.text
+                                        AppController.setAggregatesFocused(true)
+                                        canvasStage.forceActiveFocus()
+                                        // The list is rebuilt by a rename, which ends this row
+                                        if (save && name.trim().length > 0)
+                                            Qt.callLater(function() { AppController.aggregateRenameRow(row, name) })
+                                    }
+
+                                    width: ListView.view.width
+                                    focusPolicy: Qt.NoFocus
+                                    highlighted: index === AppController.aggregateCurrent
+                                    // Full strength only while the pane has the keyboard
+                                    opacity: highlighted && !AppController.aggregatesFocused ? 0.6 : 1.0
+                                    onClicked: {
+                                        AppController.setAggregatesFocused(true)
+                                        canvasStage.forceActiveFocus()
+                                        AppController.aggregateSelectRow(index)
+                                    }
+                                    onDoubleClicked: {
+                                        const r = index
+                                        Qt.callLater(function() { AppController.aggregateOpenRow(r) })
+                                    }
+                                    TapHandler {
+                                        acceptedButtons: Qt.RightButton
+                                        onTapped: {
+                                            AppController.setAggregatesFocused(true)
+                                            AppController.aggregateSelectRow(aggRow.index)
+                                            aggregateMenu.popup()
+                                        }
+                                    }
+                                    QQC2.ToolTip.visible: hovered && !editing
+                                    QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                                    QQC2.ToolTip.text: modelData.summary + "\n" + modelData.root
+
+                                    contentItem: RowLayout {
+                                        spacing: Kirigami.Units.smallSpacing
+                                        Kirigami.Icon {
+                                            source: "view-list-icons"
+                                            Layout.preferredWidth: Kirigami.Units.iconSizes.small
+                                            Layout.preferredHeight: Kirigami.Units.iconSizes.small
+                                        }
+                                        QQC2.Label {
+                                            visible: !aggRow.editing
+                                            text: aggRow.modelData.name
+                                            font.bold: aggRow.active
+                                            elide: Text.ElideRight
+                                            color: aggRow.textColor
+                                            Layout.fillWidth: true
+                                        }
+                                        QQC2.TextField {
+                                            id: nameEdit
+                                            visible: aggRow.editing
+                                            Layout.fillWidth: true
+                                            onAccepted: aggRow.finishEditing(true)
+                                            Keys.onEscapePressed: aggRow.finishEditing(false)
+                                            onActiveFocusChanged: if (!activeFocus) aggRow.finishEditing(true)
+                                        }
+                                        QQC2.Label {
+                                            visible: !aggRow.editing
+                                            text: aggregatePane.ago(aggRow.modelData.created)
+                                            font: Kirigami.Theme.smallFont
+                                            color: aggRow.textColor
+                                            opacity: 0.6
+                                        }
+                                    }
+                                }
+
+                                Kirigami.PlaceholderMessage {
+                                    anchors.centerIn: parent
+                                    width: parent.width - Kirigami.Units.gridUnit * 2
+                                    visible: aggregateListView.count === 0
+                                    text: "No aggregates yet"
+                                    explanation: "Select photos or folders and press Ctrl+G"
+                                }
+                            }
+                        }
+
+                        KineticScroller {
+                            anchors.fill: parent
+                            target: aggregateListView
+                        }
+                    }
+                }
+            }
+
             Kirigami.Separator {
                 id: treeDivider
-                visible: AppController.treeVisible
-                x: fileTreeSidebar.width
+                visible: canvasStage.leftShown
+                x: canvasStage.leftWidth
                 width: visible ? implicitWidth : 0
                 height: parent.height
             }
@@ -1128,7 +1486,7 @@ Kirigami.ApplicationWindow {
             PaneHandle {
                 resizer: paneResizer
                 divider: "tree"
-                visible: AppController.treeVisible
+                visible: canvasStage.leftShown
                 x: treeDivider.x - width / 2
                 width: grip
                 height: parent.height
@@ -1158,7 +1516,7 @@ Kirigami.ApplicationWindow {
             // ── Right Main Pane: Overview + Pixel-Exact Viewer ───────────────
             Item {
                 id: mainViews
-                x: fileTreeSidebar.width + treeDivider.width
+                x: canvasStage.leftWidth + treeDivider.width
                 width: parent.width - x
                 height: parent.height
 
