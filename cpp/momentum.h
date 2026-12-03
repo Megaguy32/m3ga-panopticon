@@ -24,7 +24,9 @@ public:
     // Feeds a touchpad event. Returns how far the content should move now, in
     // the direction the fingers moved; when they lift, the glide starts.
     QPointF feed(const QWheelEvent *event) {
-        const qint64 now = m_clock.elapsed();
+        // Time is the input device's own: events that wait behind a stalled interface
+        // keep the moment their fingers made them, so speeds stay in px per real second
+        const qint64 now = event->timestamp() != 0 ? qint64(event->timestamp()) : m_clock.elapsed();
         const Qt::ScrollPhase phase = event->phase();
         if (phase == Qt::ScrollBegin) {
             // Fingers down: the glide pauses under them. Should this turn out to be a flick,

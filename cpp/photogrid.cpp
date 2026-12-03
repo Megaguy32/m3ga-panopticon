@@ -1399,7 +1399,7 @@ void PhotoGrid::onFrame() {
         m_lastFrame = -1;
         return;
     }
-    const qreal dt = m_lastFrame < 0 ? 1.0 / 120 : std::min(0.05, (now - m_lastFrame) / 1000.0);
+    const qreal dt = m_lastFrame < 0 ? 1.0 / 120 : std::min(0.25, (now - m_lastFrame) / 1000.0);
     m_lastFrame = now;
 
     auto ease = [&](Ease &e, auto set) {
