@@ -63,6 +63,8 @@
 #include <QUrl>
 
 #include <KAboutData>
+#include <KAboutLicense>
+#include <KCoreAddons>
 #include "folderwatcher.h"
 #include <KIO/ApplicationLauncherJob>
 #include <KIO/DeleteOrTrashJob>
@@ -1211,6 +1213,8 @@ void BridgeController::setupActions() {
     add("configure_shortcuts", QStringLiteral("Configure Keyboard Shortcuts…"),
         "configure-shortcuts", any, {K(Qt::CTRL | Qt::ALT | Qt::Key_Comma)},
         [this] { configureShortcuts(); });
+    add("about", QStringLiteral("About M3ga Panopticon"), "help-about", any, {},
+        [this] { emit openAboutRequested(); });
     add("escape", QStringLiteral("Deselect / Close View"), "edit-select-none", any, {K(Qt::Key_Escape)},
         [this] { escape(); });
     add("toggle_tree_top", QStringLiteral("Keep \"/\" at the Top of the Folder Tree"), "folder-root", any,
@@ -1377,6 +1381,20 @@ QString BridgeController::shortcutLabel(const QString &name) const {
 
 void BridgeController::setNavigator(KeyboardNavigator *navigator) {
     m_navigator = navigator;
+}
+
+QVariantMap BridgeController::aboutInfo() const {
+    const KAboutData about = KAboutData::applicationData();
+    return {
+        {QStringLiteral("name"), about.displayName()},
+        {QStringLiteral("version"), about.version()},
+        {QStringLiteral("description"), about.shortDescription()},
+        {QStringLiteral("homepage"), about.homepage()},
+        {QStringLiteral("bugs"), about.bugAddress()},
+        {QStringLiteral("license"), about.licenses().isEmpty() ? QString() : about.licenses().first().name(KAboutLicense::FullName)},
+        {QStringLiteral("qt"), QString::fromLatin1(qVersion())},
+        {QStringLiteral("frameworks"), KCoreAddons::versionString()},
+    };
 }
 
 void BridgeController::configureShortcuts() {

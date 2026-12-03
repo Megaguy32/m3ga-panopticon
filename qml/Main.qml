@@ -93,6 +93,11 @@ Kirigami.ApplicationWindow {
             shortcutsWindow.raise()
             shortcutsWindow.requestActivate()
         }
+        function onOpenAboutRequested() {
+            aboutWindow.show()
+            aboutWindow.raise()
+            aboutWindow.requestActivate()
+        }
         function onOpenSettingsRequested() {
             settingsDialog.open()
         }
@@ -192,6 +197,11 @@ Kirigami.ApplicationWindow {
 
     ShortcutsWindow {
         id: shortcutsWindow
+        transientParent: rootWin
+    }
+
+    AboutWindow {
+        id: aboutWindow
         transientParent: rootWin
     }
 
@@ -490,6 +500,7 @@ Kirigami.ApplicationWindow {
         QQC2.MenuSeparator {}
         ActionItem { command: "configure_shortcuts" }
         ActionItem { command: "settings" }
+        ActionItem { command: "about" }
         ActionItem { command: "quit" }
     }
 

@@ -190,6 +190,8 @@ public:
     void setDialogParentWindow(QWindow *win) { m_window = win; }
     Q_INVOKABLE QString shortcutLabel(const QString &name) const;
     Q_INVOKABLE void configureShortcuts();
+    // What the About window shows: name, version, description, links, licence, library versions
+    Q_INVOKABLE QVariantMap aboutInfo() const;
     // Shortcut editor: any number of custom shortcuts plus switchable defaults.
     // Key sequences are identified by their portable text.
     Q_INVOKABLE QVariantList shortcutActions() const;
@@ -412,6 +414,7 @@ signals:
     void pasteFinished();
     void shortcutsChanged();
     void openShortcutsRequested();
+    void openAboutRequested();
     void pendingPathChanged();
     void loadingChanged();
     void completionsReady(const QStringList &matches);

@@ -58,6 +58,7 @@ ecm_target_qml_sources(m3ga-panopticon SOURCES
     qml/OverviewPage.qml
     qml/PhotoViewerPage.qml
     qml/ShortcutsWindow.qml
+    qml/AboutWindow.qml
     qml/ActionItem.qml
     qml/LocationField.qml
     qml/PaneResizer.qml

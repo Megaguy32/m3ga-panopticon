@@ -5,11 +5,14 @@
 // is over its budget or the system is about to run out, and then the ones farthest from
 // the view go first.
 //
-// The budget is a power curve of the memory the program could have: what it holds now
-// plus what the system has available. budget = 1 GiB * (that / 1 GiB)^0.6, never more
-// than 70% of it (and never under 256 MiB): 2 GiB may use 1.4, 4 GiB 2.3, 8 GiB 3.5,
-// 16 GiB 5.3, 32 GiB 8. The more there is, the smaller the share taken. Other programs
-// using more shrinks it, and the program gives way.
+// The budget is a power curve of the memory the program could have (A: what it holds
+// now plus what the system has available):  budget = a * A^c  with A in GiB,
+// a = 0.0694 GiB and c = 1.555, so it is 15% of A at 4 GiB and 70% at 64 GiB, and never
+// more than 70% (nor under 256 MiB). The tighter the machine, the more politely the
+// program behaves; the roomier, the more it keeps.
+//   A (GiB):  2     4     8     16    32    64+
+//   budget:   0.25  0.60  1.8   5.2   15    70% of A
+// Other programs using more shrinks A, and the program gives way.
 //
 // Read from /proc at most four times a second, from any thread. Low means less than
 // 6% of RAM (and under 1.5 GiB) is available; it stays low until 10% (2.5 GiB) is back.
@@ -51,10 +54,11 @@ inline qint64 availableKiB(qint64 *totalKiB) {
 // The most memory the program may use when it could have `couldHave` bytes in all
 inline qint64 budgetFor(qint64 couldHave) {
     constexpr double kGiB = 1073741824.0;
+    constexpr double kA = 0.0694;  // GiB, the budget at 1 GiB
+    constexpr double kC = 1.555;   // the power
     const double a = double(couldHave);
-    const double curve = kGiB * std::pow(a / kGiB, 0.6);
-    const double budget = std::max(256.0 * 1048576.0, curve);
-    return qint64(std::min(0.70 * a, budget));
+    const double curve = kA * std::pow(a / kGiB, kC) * kGiB;
+    return qint64(std::min(0.70 * a, std::max(256.0 * 1048576.0, curve)));
 }
 
 inline qint64 residentBytes() {
