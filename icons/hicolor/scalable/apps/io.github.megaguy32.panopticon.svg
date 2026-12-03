@@ -1,0 +1,185 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <defs>
+    <!-- QtSvg-native frosted blur filter with explicit padded userSpaceOnUse bounds -->
+    <filter id="kwinBackBlur" filterUnits="userSpaceOnUse" x="0" y="8" width="48" height="32">
+      <feGaussianBlur stdDeviation="1.35"/>
+    </filter>
+
+    <!-- Downward fade-to-transparent gradient for the recessed back panoramic arc -->
+    <linearGradient id="backFadeGrad" gradientUnits="userSpaceOnUse" x1="0" y1="13" x2="0" y2="33.5">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="40%" stop-color="#f2f2f2"/>
+      <stop offset="74%" stop-color="#585858"/>
+      <stop offset="100%" stop-color="#000000"/>
+    </linearGradient>
+
+    <!-- QtSvg-native mask with explicit userSpaceOnUse bounds -->
+    <mask id="backArcFadeMask" maskUnits="userSpaceOnUse" x="0" y="0" width="48" height="48">
+      <path d="M 6.2 18.6 Q 24 12.6 41.8 18.6 L 41.8 34.5 Q 24 30.5 6.2 34.5 Z" fill="url(#backFadeGrad)"/>
+    </mask>
+
+    <!-- Back panorama cerulean-to-slate sky -->
+    <linearGradient id="backSkyGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1f6fa8"/>
+      <stop offset="52%" stop-color="#214e73"/>
+      <stop offset="100%" stop-color="#172c3c"/>
+    </linearGradient>
+
+    <!-- Ground plinth & Aero lawn gradients -->
+    <linearGradient id="plinthGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fcfcfc"/>
+      <stop offset="100%" stop-color="#bdc3c7"/>
+    </linearGradient>
+    <linearGradient id="lawnGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#66f0a0"/>
+      <stop offset="100%" stop-color="#27ae60"/>
+    </linearGradient>
+
+    <!-- Flat-roofed Aero Fire Watchtower gradients -->
+    <linearGradient id="roofCapGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#dfe6e9"/>
+    </linearGradient>
+    <linearGradient id="timberFasciaGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#e69b54"/>
+      <stop offset="100%" stop-color="#b86b28"/>
+    </linearGradient>
+    <linearGradient id="timberLegGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#e8a25d"/>
+      <stop offset="55%" stop-color="#c4732b"/>
+      <stop offset="100%" stop-color="#9e5619"/>
+    </linearGradient>
+    <linearGradient id="cabGlassGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#a3e4ff"/>
+      <stop offset="55%" stop-color="#3daee9"/>
+      <stop offset="100%" stop-color="#2980b9"/>
+    </linearGradient>
+
+    <!-- OG front curved pane frame & photo gradients -->
+    <linearGradient id="paneFrameGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fcfcfc"/>
+      <stop offset="100%" stop-color="#dfe4e8"/>
+    </linearGradient>
+    <linearGradient id="ogLeftSkyGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#3daee9"/>
+      <stop offset="100%" stop-color="#2980b9"/>
+    </linearGradient>
+    <linearGradient id="ogRightSkyGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#45e3bc"/>
+      <stop offset="100%" stop-color="#1abc9c"/>
+    </linearGradient>
+    <linearGradient id="ogWaveGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2980b9"/>
+      <stop offset="100%" stop-color="#1e6699"/>
+    </linearGradient>
+    <linearGradient id="ogHillGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#16a085"/>
+      <stop offset="100%" stop-color="#0e6b58"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 1. Curved Back Panoramic Arc (Frosted Blur + Downward Transparency Fade) -->
+  <g mask="url(#backArcFadeMask)">
+    <g filter="url(#kwinBackBlur)">
+      <!-- Overfilled by 3px beyond mask so Gaussian blur never pulls dark edges inward -->
+      <rect x="3" y="10" width="42" height="27" fill="url(#backSkyGrad)"/>
+      <path d="M 3 27 Q 15 22 25 25 Q 35 21 45 26 L 45 37 L 3 37 Z" fill="#1b5e54" fill-opacity="0.65"/>
+      <path d="M 29.4 15 L 43 28.6 L 43 37 L 29.4 37 Z" fill="#121921" fill-opacity="0.35"/>
+    </g>
+    <!-- Crisp unblurred 1px frosted upper rim highlight -->
+    <path d="M 6.2 18.7 Q 24 12.7 41.8 18.7 L 41.8 19.8 Q 24 13.8 6.2 19.8 Z" fill="#d8f3ff" fill-opacity="0.5"/>
+  </g>
+
+  <!-- 2. Ground Plinth & Aero Lawn (y=40..44) -->
+  <path d="M 7 43 L 41 43 L 41.5 44 L 6.5 44 Z" fill="#232629" fill-opacity="0.28"/>
+  <path d="M 8 41 L 40 41 L 41 43 L 7 43 Z" fill="url(#plinthGrad)"/>
+  <!-- Two 45-degree tower leg cast shadows mathematically bounded inside y=41..43 -->
+  <path d="M 18.6 41 L 20.6 41 L 22.6 43 L 20.6 43 Z" fill="#232629" fill-opacity="0.16"/>
+  <path d="M 27.4 41 L 29.4 41 L 31.4 43 L 29.4 43 Z" fill="#232629" fill-opacity="0.16"/>
+  <!-- Green Aero grass strip -->
+  <rect x="12" y="39.8" width="24" height="1.5" rx="0.75" fill="url(#lawnGrad)"/>
+  <rect x="13" y="39.8" width="22" height="0.45" rx="0.22" fill="#d3ffe5" fill-opacity="0.55"/>
+
+  <!-- 3. Flat-Roofed Aero Fire Watchtower (Centered at x=24, Crisp & Unblurred) -->
+  <!-- Twin vertical timber legs -->
+  <rect x="18.6" y="17.6" width="2.0" height="22.4" fill="url(#timberLegGrad)"/>
+  <rect x="27.4" y="17.6" width="2.0" height="22.4" fill="url(#timberLegGrad)"/>
+
+  <!-- 3 zig-zag wooden staircase flights strictly inside x=20.6..27.4 -->
+  <!-- Top flight -->
+  <path d="M 20.6 25.0 L 26.0 17.6 L 27.4 17.6 L 27.4 19.2 L 22.2 25.0 Z" fill="#eab06d"/>
+  <path d="M 22.2 25.0 L 27.4 19.2 L 27.4 19.9 L 22.9 25.0 Z" fill="#9e5619" fill-opacity="0.75"/>
+  <!-- Middle flight -->
+  <path d="M 20.6 26.8 L 22.1 26.8 L 27.4 33.2 L 27.4 34.4 L 25.9 34.4 L 20.6 28.1 Z" fill="#d4853b"/>
+  <path d="M 20.6 28.1 L 25.9 34.4 L 25.1 34.4 L 20.6 28.9 Z" fill="#8f4a14" fill-opacity="0.7"/>
+  <!-- Bottom flight -->
+  <path d="M 20.6 39.8 L 25.9 34.6 L 27.4 34.6 L 27.4 36.1 L 23.1 39.8 Z" fill="#eab06d"/>
+  <path d="M 23.1 39.8 L 27.4 36.1 L 27.4 36.8 L 23.9 39.8 Z" fill="#9e5619" fill-opacity="0.75"/>
+
+  <!-- 2 intermediate white-capped landings -->
+  <rect x="18.0" y="25.0" width="12.0" height="0.9" rx="0.3" fill="#fcfcfc"/>
+  <rect x="18.0" y="25.9" width="12.0" height="1.0" rx="0.3" fill="url(#timberFasciaGrad)"/>
+  <rect x="18.6" y="26.9" width="10.8" height="0.45" fill="#232629" fill-opacity="0.16"/>
+
+  <rect x="18.0" y="33.2" width="12.0" height="0.9" rx="0.3" fill="#fcfcfc"/>
+  <rect x="18.0" y="34.1" width="12.0" height="1.0" rx="0.3" fill="url(#timberFasciaGrad)"/>
+  <rect x="18.6" y="35.1" width="10.8" height="0.45" fill="#232629" fill-opacity="0.16"/>
+
+  <!-- Cab glass glazing + crisp diagonal reflection + Aero balustrade -->
+  <rect x="18" y="7" width="12" height="8" fill="url(#cabGlassGrad)"/>
+  <path d="M 18 7 L 23.4 7 L 20.4 15 L 18 15 Z" fill="#ffffff" fill-opacity="0.32"/>
+  <rect x="18" y="12.4" width="12" height="0.9" fill="#ffffff" fill-opacity="0.78"/>
+  <rect x="19.7" y="12.9" width="0.75" height="2.1" fill="#ffffff" fill-opacity="0.78"/>
+  <rect x="21.8" y="12.9" width="0.75" height="2.1" fill="#ffffff" fill-opacity="0.78"/>
+  <rect x="25.6" y="12.9" width="0.75" height="2.1" fill="#ffffff" fill-opacity="0.78"/>
+  <rect x="27.7" y="12.9" width="0.75" height="2.1" fill="#ffffff" fill-opacity="0.78"/>
+
+  <!-- 3 vertical warm timber cab posts -->
+  <rect x="16.8" y="7" width="1.4" height="8" fill="url(#timberLegGrad)"/>
+  <rect x="23.4" y="7" width="1.2" height="8" fill="url(#timberLegGrad)"/>
+  <rect x="29.8" y="7" width="1.4" height="8" fill="url(#timberLegGrad)"/>
+
+  <!-- Overhanging main deck -->
+  <rect x="15" y="15" width="18" height="1" rx="0.4" fill="#fcfcfc"/>
+  <rect x="15" y="16" width="18" height="1.6" rx="0.4" fill="url(#timberFasciaGrad)"/>
+  <rect x="18.6" y="17.6" width="10.8" height="0.65" fill="#232629" fill-opacity="0.2"/>
+
+  <!-- Flat roof white cap + timber fascia + under-eave shadow -->
+  <rect x="16.5" y="7" width="15" height="0.8" fill="#232629" fill-opacity="0.22"/>
+  <rect x="14.5" y="5.5" width="19" height="1.5" rx="0.4" fill="url(#timberFasciaGrad)"/>
+  <rect x="14" y="4" width="20" height="1.5" rx="0.75" fill="url(#roofCapGrad)"/>
+
+  <!-- 4. Left Curved Front Pane (100% Pure Pre-Clipped Path Geometry) -->
+  <path d="M 5.0 18.3 Q 10.6 20.3 17.5 21.5 L 17.5 37.8 Q 10.6 36.6 5.0 34.6 Z" fill="url(#paneFrameGrad)"/>
+  <path d="M 5.0 33.8 Q 10.6 35.8 17.5 37.0 L 17.5 37.9 Q 10.6 36.7 5.0 34.7 Z" fill="#8c9aa6"/>
+  <!-- Inner sky -->
+  <path d="M 5.8 19.3 Q 10.8 21.2 16.7 22.3 L 16.7 36.8 Q 10.8 35.7 5.8 33.8 Z" fill="url(#ogLeftSkyGrad)"/>
+  <!-- Amber sun -->
+  <circle cx="13.5" cy="25.6" r="1.95" fill="#fdbc4b"/>
+  <circle cx="13.5" cy="25.6" r="1.15" fill="#ffe599"/>
+  <!-- Faceted slate mountains matching exact inner bottom curve -->
+  <path d="M 5.8 31.8 L 10.16 26.2 L 12.6 29.9 L 14.1 28.4 L 16.7 32.1 L 16.7 36.8 Q 10.8 35.7 5.8 33.8 Z" fill="#4b5866"/>
+  <!-- Shaded right facets via exact de Casteljau sub-curves -->
+  <path d="M 10.16 26.2 L 12.6 29.9 L 14.1 28.4 L 16.7 32.1 L 16.7 36.8 Q 13.28 36.16 10.16 35.26 Z" fill="#2c3640"/>
+  <path d="M 14.1 28.4 L 16.7 32.1 L 16.7 36.8 Q 15.4 36.56 14.1 36.26 Z" fill="#212932"/>
+  <!-- Pre-clipped Aero diagonal glass gloss -->
+  <path d="M 5.8 19.3 Q 8.3 20.25 11.03 21.0 L 8.36 34.70 Q 7.05 34.28 5.8 33.8 Z" fill="#ffffff" fill-opacity="0.22"/>
+  <!-- Inner curved bottom rim shadow -->
+  <path d="M 5.8 32.8 Q 10.8 34.7 16.7 35.8 L 16.7 36.8 Q 10.8 35.7 5.8 33.8 Z" fill="#1a252f" fill-opacity="0.24"/>
+
+  <!-- 5. Right Curved Front Pane (Exact Mirror Around x=24, Pure Pre-Clipped Paths) -->
+  <path d="M 43.0 18.3 Q 37.4 20.3 30.5 21.5 L 30.5 37.8 Q 37.4 36.6 43.0 34.6 Z" fill="url(#paneFrameGrad)"/>
+  <path d="M 43.0 33.8 Q 37.4 35.8 30.5 37.0 L 30.5 37.9 Q 37.4 36.7 43.0 34.7 Z" fill="#8c9aa6"/>
+  <!-- Inner mint/teal sky -->
+  <path d="M 31.3 22.3 Q 37.2 21.2 42.2 19.3 L 42.2 33.8 Q 37.2 35.7 31.3 36.8 Z" fill="url(#ogRightSkyGrad)"/>
+  <!-- Crisp white moon/sun -->
+  <circle cx="34.7" cy="25.6" r="1.95" fill="#ffffff"/>
+  <!-- OG ocean-blue wave -->
+  <path d="M 31.3 31.2 Q 36.8 29.0 42.2 27.9 L 42.2 33.8 Q 37.2 35.7 31.3 36.8 Z" fill="url(#ogWaveGrad)"/>
+  <!-- OG deep emerald hill -->
+  <path d="M 31.3 33.8 Q 37.0 31.8 42.2 30.6 L 42.2 33.8 Q 37.2 35.7 31.3 36.8 Z" fill="url(#ogHillGrad)"/>
+  <!-- Pre-clipped Aero diagonal glass gloss -->
+  <path d="M 31.3 22.3 Q 34.25 21.75 36.98 21.0 L 34.20 36.20 Q 32.78 36.53 31.3 36.8 Z" fill="#ffffff" fill-opacity="0.22"/>
+  <!-- Inner curved bottom rim shadow -->
+  <path d="M 31.3 35.8 Q 37.2 34.7 42.2 32.8 L 42.2 33.8 Q 37.2 35.7 31.3 36.8 Z" fill="#0c3b32" fill-opacity="0.26"/>
+</svg>

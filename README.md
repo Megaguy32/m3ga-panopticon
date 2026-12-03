@@ -1,3 +1,5 @@
+<img src="icons/hicolor/scalable/apps/io.github.megaguy32.panopticon.svg" width="96" align="right" alt="M3ga Panopticon icon">
+
 # M3ga Panopticon
 
 A recursive photo overview and pixel-exact viewer for KDE Plasma: every photo under a folder at once, `ls -R` style, built with Rust, Qt 6 QML and Kirigami.
@@ -62,6 +64,9 @@ cmake --build build
 ./build/bin/m3ga-panopticon --zoom 200 /path/to/photos/sprite.png
 ./build/bin/m3ga-panopticon --self-test   # end-to-end UI test
 cargo test --release                      # Rust core tests
+
+# install (program, desktop entry and icon), e.g. for your user:
+cmake --install build --prefix ~/.local
 ```
 
 ## Architecture

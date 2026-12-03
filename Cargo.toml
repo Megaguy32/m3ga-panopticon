@@ -1,6 +1,6 @@
 [package]
 name = "panopticon_core"
-version = "0.3.0"
+version = "0.0.0"
 edition = "2021"
 description = "M3ga Panopticon: a recursive photo overview and pixel-exact viewer for KDE (Rust core)"
 

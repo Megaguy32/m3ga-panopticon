@@ -3399,7 +3399,9 @@ extern "C" int cpp_run_kirigami_app(
     if (!self_test_mode) {
         adoptOldSettings();
     }
-    app.setWindowIcon(QIcon::fromTheme(QStringLiteral("folder-pictures")));
+    // The installed icon, or the one built into the program when it runs from a build folder
+    app.setWindowIcon(QIcon::fromTheme(QStringLiteral("io.github.megaguy32.panopticon"),
+                                       QIcon(QStringLiteral(":/icons/io.github.megaguy32.panopticon.svg"))));
 
     const QList<QByteArray> fmts = QImageReader::supportedImageFormats();
     for (const QByteArray &fmt : fmts) {

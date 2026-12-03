@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(m3ga-panopticon VERSION 0.3.0 LANGUAGES CXX)
+project(m3ga-panopticon VERSION 0.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -74,3 +74,9 @@ target_link_libraries(m3ga-panopticon PRIVATE
 
 install(TARGETS m3ga-panopticon ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
 install(FILES io.github.megaguy32.panopticon.desktop DESTINATION ${KDE_INSTALL_APPDIR})
+
+# The icon: installed into the icon theme, and built in for runs from a build folder
+install(DIRECTORY icons/hicolor DESTINATION ${KDE_INSTALL_ICONDIR})
+qt_add_resources(m3ga-panopticon app_icon
+    PREFIX /icons BASE icons/hicolor/scalable/apps
+    FILES icons/hicolor/scalable/apps/io.github.megaguy32.panopticon.svg)
