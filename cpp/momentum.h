@@ -27,7 +27,15 @@ public:
         const qint64 now = m_clock.elapsed();
         const Qt::ScrollPhase phase = event->phase();
         if (phase == Qt::ScrollBegin) {
+            // Fingers down: the glide pauses under them. Should this turn out to be a flick,
+            // it joins the glide that was running; a touch that rests just stops it.
+            const bool gliding = m_running;
+            const QPointF was = m_velocity;
             stop();
+            if (gliding) {
+                m_carry = was;
+                m_carryAt = now;
+            }
         }
         if (phase == Qt::ScrollEnd || phase == Qt::ScrollMomentum) {
             release(now);
@@ -66,10 +74,17 @@ public:
     void stop() {
         m_running = false;
         m_samples.clear();
+        m_carry = {};
     }
 
 private:
     static constexpr qreal kTimeConstant = 0.325; // seconds; larger glides further
+    // A flick in the direction of the glide adds to it, and the speed already gained is kept
+    // with a little extra, so flick after flick it builds up. A flick against the glide takes
+    // its own strength off it: an equal one stops it, a weaker one slows it in proportion.
+    static constexpr qreal kCompound = 1.2;
+    static constexpr qreal kMaxSpeed = 60000; // px/s
+    static constexpr qint64 kFlickWithinMs = 700; // a touch longer than this was a drag
 
     void release(qint64 now) {
         QPointF sum;
@@ -87,12 +102,24 @@ private:
         if (count < 2) {
             return;
         }
-        m_velocity = sum / std::max(0.016, (now - first) / 1000.0);
+        QPointF velocity = sum / std::max(0.016, (now - first) / 1000.0);
+        if (!m_carry.isNull() && now - m_carryAt < kFlickWithinMs) {
+            const bool along = QPointF::dotProduct(m_carry, velocity) > 0;
+            velocity += along ? m_carry * kCompound : m_carry;
+        }
+        m_carry = {};
+        const qreal speed = std::hypot(velocity.x(), velocity.y());
+        if (speed > kMaxSpeed) {
+            velocity *= kMaxSpeed / speed;
+        }
+        m_velocity = velocity;
         m_running = std::hypot(m_velocity.x(), m_velocity.y()) > 150;
     }
 
     QElapsedTimer m_clock;
     QVector<std::pair<qint64, QPointF>> m_samples;
     QPointF m_velocity;
+    QPointF m_carry;     // the glide that was running when the fingers came down
+    qint64 m_carryAt = 0;
     bool m_running = false;
 };
