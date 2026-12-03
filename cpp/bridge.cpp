@@ -31,6 +31,8 @@
 #include <QRunnable>
 #include <QThread>
 #include <QThreadPool>
+#include <thread>
+#include <QWaitCondition>
 #include <private/qsgcompressedtexture_p.h>
 #include <private/qtexturefiledata_p.h>
 #include <rhi/qrhi.h>
@@ -311,6 +313,8 @@ private:
 
 class NearestThumbProvider : public QQuickAsyncImageProvider {
 public:
+    ~NearestThumbProvider() override { m_pool.clear(); }
+
     explicit NearestThumbProvider(std::shared_ptr<ThumbLruCache> cache) : m_cache(std::move(cache)) {
         // Decoding must never starve the rendering of frames.
         m_pool.setMaxThreadCount(qMax(2, QThread::idealThreadCount() / 2));
@@ -351,39 +355,53 @@ private:
 class ThumbServiceImpl : public ThumbService {
 public:
     explicit ThumbServiceImpl(std::shared_ptr<ThumbLruCache> cache) : m_cache(std::move(cache)) {
-        m_pool.setMaxThreadCount(qMax(2, QThread::idealThreadCount() / 2));
-        m_pool.setThreadPriority(QThread::LowPriority);
-        m_pool.setObjectName(QStringLiteral("pano-thumbs"));
+        const int workers = qMax(2, QThread::idealThreadCount() / 2);
+        for (int i = 0; i < workers; ++i) {
+            m_threads.emplace_back([this] { work(); });
+        }
     }
 
-    bool request(const QString &path, int maxDim, int priority) override {
-        const ThumbLruCache::Key key{path, maxDim};
+    // Quitting does not wait for a backlog nobody will see: what is queued is dropped, and
+    // only the decodes already running are finished
+    ~ThumbServiceImpl() override {
         {
-            QMutexLocker lock(&m_cache->mutex);
-            if (m_cache->lookup.contains(key)) {
-                return true;
+            QMutexLocker lock(&m_mutex);
+            m_stop = true;
+            m_view.clear();
+            m_background.clear();
+        }
+        m_wake.wakeAll();
+        for (std::thread &t : m_threads) {
+            t.join();
+        }
+    }
+
+    void wantNow(const QVector<Want> &mostUrgentFirst) override {
+        QVector<Key> next;
+        next.reserve(mostUrgentFirst.size());
+        for (const Want &w : mostUrgentFirst) {
+            const Key key{w.path, w.maxDim};
+            if (!cached(key)) {
+                next.append(key);
             }
         }
         {
             QMutexLocker lock(&m_mutex);
-            if (m_inflight.contains(key)) {
-                return false;
-            }
-            m_inflight.insert(key);
+            m_view = std::move(next);
         }
-        m_pool.start(QRunnable::create([this, key] {
-            priority::giveWay(priority::Decoding);
-            PANO_PROFILE("thumbnail: read + decode");
-            Thumb t = make_thumb(decode_thumbnail(key.first, key.second), key.second);
-            m_cache->insert(key, t);
-            QMetaObject::invokeMethod(this, [this, key] {
-                {
-                    QMutexLocker lock(&m_mutex);
-                    m_inflight.remove(key);
-                }
-                notifyReady(key.first);
-            }, Qt::QueuedConnection);
-        }), priority);
+        m_wake.wakeAll();
+    }
+
+    bool request(const QString &path, int maxDim, int /*priority*/) override {
+        const Key key{path, maxDim};
+        if (cached(key)) {
+            return true;
+        }
+        {
+            QMutexLocker lock(&m_mutex);
+            m_background.append(key);
+        }
+        m_wake.wakeOne();
         return false;
     }
 
@@ -402,14 +420,72 @@ public:
 
     int pending() const override {
         QMutexLocker lock(&const_cast<ThumbServiceImpl *>(this)->m_mutex);
-        return int(m_inflight.size());
+        return int(m_view.size() + m_background.size() + m_running.size());
     }
 
 private:
+    using Key = ThumbLruCache::Key;
+
+    bool cached(const Key &key) {
+        QMutexLocker lock(&m_cache->mutex);
+        return m_cache->lookup.contains(key);
+    }
+
+    // One worker: the view's queue first, the background's only when the view's is empty
+    void work() {
+        priority::giveWay(priority::Decoding);
+        for (;;) {
+            Key key;
+            {
+                QMutexLocker lock(&m_mutex);
+                for (;;) {
+                    if (m_stop) {
+                        return;
+                    }
+                    bool found = false;
+                    for (QVector<Key> *queue : {&m_view, &m_background}) {
+                        while (!queue->isEmpty()) {
+                            key = queue->first();
+                            queue->removeFirst();
+                            if (!m_running.contains(key) && !cached(key)) {
+                                found = true;
+                                break;
+                            }
+                        }
+                        if (found) {
+                            break;
+                        }
+                    }
+                    if (found) {
+                        break;
+                    }
+                    m_wake.wait(&m_mutex);
+                }
+                m_running.insert(key);
+            }
+            {
+                PANO_PROFILE("thumbnail: read + decode");
+                m_cache->insert(key, make_thumb(decode_thumbnail(key.first, key.second), key.second));
+            }
+            {
+                QMutexLocker lock(&m_mutex);
+                m_running.remove(key);
+                if (m_stop) {
+                    return;
+                }
+            }
+            QMetaObject::invokeMethod(this, [this, path = key.first] { notifyReady(path); }, Qt::QueuedConnection);
+        }
+    }
+
     std::shared_ptr<ThumbLruCache> m_cache;
-    QThreadPool m_pool;
+    std::vector<std::thread> m_threads;
     QMutex m_mutex;
-    QSet<ThumbLruCache::Key> m_inflight;
+    QWaitCondition m_wake;
+    QVector<Key> m_view;       // wanted by what is on screen, most urgent first
+    QVector<Key> m_background; // prefetch
+    QSet<Key> m_running;
+    bool m_stop = false;
 };
 
 // ── Exact 1:1 Native Full-Resolution Image Provider ──────────────────────────

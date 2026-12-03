@@ -20,6 +20,8 @@ FolderWatcher::FolderWatcher(QObject *parent) : QObject(parent) {
 }
 
 FolderWatcher::~FolderWatcher() {
+    // Folders still queued to be added are skipped: quitting must not wait for thousands of them
+    m_stopping = true;
     QMetaObject::invokeMethod(m_context, [this] {
         delete m_watch;
         m_watch = nullptr;
@@ -36,6 +38,9 @@ void FolderWatcher::add(const QStringList &dirs) {
     QMetaObject::invokeMethod(m_context, [this, dirs] {
         PANO_PROFILE("watcher: add folders");
         for (const QString &dir : dirs) {
+            if (m_stopping) {
+                return;
+            }
             m_watch->addDir(dir, KDirWatch::WatchFiles);
         }
     }, Qt::QueuedConnection);

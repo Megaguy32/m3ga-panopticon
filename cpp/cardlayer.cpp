@@ -169,7 +169,7 @@ CardLayer::Detail *CardLayer::ready(const CardDraw &card, const CardStyle &style
                 d->image->setOwnsTexture(false);
                 ++textures;
             } else {
-                m_thumbs->request(card.thumbPath, style.thumbDim, card.priority);
+                m_missing.append({card.priority, card.thumbPath});
             }
         } else {
             more = true;
@@ -228,6 +228,7 @@ bool CardLayer::update(const QVector<CardDraw> &cards, const CardStyle &style, q
         }
     }
 
+    m_missing.clear();
     QVector<Vertex> back;
     QVector<Vertex> badges;
     back.reserve(cards.size() * 180);
@@ -296,7 +297,9 @@ bool CardLayer::update(const QVector<CardDraw> &cards, const CardStyle &style, q
                 d->opacity->appendChildNode(d->text);
             }
         }
-        m_details->appendChildNode(d->opacity);
+        if (!d->opacity->parent()) {
+            m_details->appendChildNode(d->opacity);
+        }
 
         // The + / − button in the card's corner
         if (card.badge && style.badgesFit) {
@@ -337,6 +340,14 @@ bool CardLayer::update(const QVector<CardDraw> &cards, const CardStyle &style, q
     }
     fillGeometry(m_back, back);
     fillGeometry(m_badges, badges);
+    // The thumbnails these cards still lack, most urgent first: the view's own queue
+    std::sort(m_missing.begin(), m_missing.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+    QVector<ThumbService::Want> wanted;
+    wanted.reserve(m_missing.size());
+    for (const auto &m : std::as_const(m_missing)) {
+        wanted.append({m.second, style.thumbDim});
+    }
+    m_thumbs->wantNow(wanted);
     trim(style.releaseFar);
     return more;
 }

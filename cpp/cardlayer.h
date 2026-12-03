@@ -85,4 +85,5 @@ private:
     QSGNode *m_badgeTexts = nullptr;
     QHash<QString, Detail *> m_detail;
     quint64 m_frame = 0;
+    QVector<std::pair<int, QString>> m_missing; // priority, file: cards without a texture yet
 };

@@ -12,6 +12,8 @@
 #include <QStringList>
 #include <QThread>
 
+#include <atomic>
+
 class KDirWatch;
 
 class FolderWatcher : public QObject {
@@ -32,4 +34,5 @@ private:
     QThread m_thread;
     QObject *m_context = nullptr; // lives on m_thread
     KDirWatch *m_watch = nullptr; // used on m_thread only
+    std::atomic<bool> m_stopping{false};
 };

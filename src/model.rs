@@ -30,6 +30,8 @@ pub enum Place {
 #[derive(Clone, Debug, Default)]
 pub struct InitialSelection {
     pub file: Option<String>,
+    /// A folder header to put the cursor on
+    pub folder: Option<String>,
     pub below: Option<String>,
 }
 
@@ -350,6 +352,20 @@ impl AppCore {
             return;
         };
         let done = !self.is_loading();
+        // The folder that had the focus: its header, once it appears
+        if let Some(folder) = &wanted.folder {
+            if let Some(section) = self.sections.iter().position(|s| &s.folder_path == folder) {
+                self.initial = None;
+                self.cursor = CursorTarget::Folder(section);
+                self.selected_photos.clear();
+                self.selected_folders = HashSet::from([folder.clone()]);
+                self.selection_anchor = self.cursor;
+                return;
+            }
+            if !done {
+                return;
+            }
+        }
         let found = if let Some(file) = &wanted.file {
             self.photo_index(file)
                 .or_else(|| (done && !self.photos.is_empty()).then_some(0))

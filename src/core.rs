@@ -705,6 +705,8 @@ impl AppCore {
         select_file: Option<&str>,
         prefer_subpath: Option<&str>,
     ) {
+        // What has the focus carries over to the new prime folder, if it is there
+        let kept = if select_file.is_none() { self.place_of(self.cursor) } else { None };
         self.selection_history.clear();
         self.selection_at = 0;
         self.sections.clear();
@@ -723,8 +725,17 @@ impl AppCore {
         self.current_index = -1;
         // The first photo (or the one asked for) is selected as soon as it is certain which
         // that is; Ctrl+Home goes to the prime folder itself
+        let kept_file = match &kept {
+            Some(Place::Photo(path)) => Some(path.clone()),
+            _ => None,
+        };
+        let kept_folder = match &kept {
+            Some(Place::Folder(path)) => Some(path.clone()),
+            _ => None,
+        };
         self.initial = Some(InitialSelection {
-            file: select_file.map(str::to_string),
+            file: select_file.map(str::to_string).or(kept_file),
+            folder: kept_folder,
             below: prefer_subpath.map(str::to_string),
         });
         self.invalidate_listings();

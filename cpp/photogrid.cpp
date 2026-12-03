@@ -1598,6 +1598,7 @@ void PhotoGrid::mousePressEvent(QMouseEvent *event) {
     }
     event->accept();
     m_ctrl->setTreeFocused(false);
+    emit m_ctrl->focusMainRequested(); // a click in the view takes the keyboard from any text field or button
     m_pressIndex = photoAt(event->position());
     m_pressBadge = onBadge(event->position(), m_pressIndex);
     if (event->button() == Qt::RightButton) {
@@ -1685,6 +1686,7 @@ void PhotoGrid::photoClicked(int index, int button, int modifiers) {
         return;
     }
     m_ctrl->setTreeFocused(false);
+    emit m_ctrl->focusMainRequested();
     holdCamera(); // never move what is being clicked
     if (button == Qt::RightButton) {
         if (!m_ctrl->isPhotoSelected(index)) {
@@ -1709,6 +1711,7 @@ void PhotoGrid::folderClicked(const QString &path, int button, int modifiers) {
         return;
     }
     m_ctrl->setTreeFocused(false);
+    emit m_ctrl->focusMainRequested();
     holdCamera();
     if (button == Qt::RightButton) {
         if (!m_ctrl->isFolderSelected(path)) {
@@ -2029,6 +2032,7 @@ void PhotoMinimap::mousePressEvent(QMouseEvent *event) {
     event->accept();
     if (m_grid->bridge()) {
         m_grid->bridge()->setTreeFocused(false);
+        emit m_grid->bridge()->focusMainRequested();
     }
     const qreal y = event->position().y();
     m_pressY = y;
