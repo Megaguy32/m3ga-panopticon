@@ -133,13 +133,17 @@ breadcrumbs shows the way from the prime folder to the photo.
 
 ## Install
 
-### Arch Linux
+### Arch Linux (AUR)
+
+Two packages are on the [AUR](https://aur.archlinux.org/):
 
 ```bash
-git clone https://github.com/Megaguy32/m3ga-panopticon.git
-cd m3ga-panopticon/packaging/arch
-makepkg -si
+yay -S m3ga-panopticon        # builds from source
+yay -S m3ga-panopticon-bin    # prebuilt, installs in seconds
 ```
+
+(or any other AUR helper, or `git clone https://aur.archlinux.org/m3ga-panopticon.git && cd m3ga-panopticon && makepkg -si`).
+The PKGBUILDs are also kept in this repository, under `packaging/arch` and `packaging/arch-bin`.
 
 ### From source
 
