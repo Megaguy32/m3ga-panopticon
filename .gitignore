@@ -10,3 +10,10 @@
 /packaging/arch/pkg/
 /packaging/arch/*.tar.*
 /packaging/arch/*.pkg.tar.*
+
+# release artifacts
+/*.tar.zst
+/packaging/arch-bin/*.tar.zst
+/packaging/arch-bin/src/
+/packaging/arch-bin/pkg/
+/packaging/arch-bin/*.pkg.tar.*
