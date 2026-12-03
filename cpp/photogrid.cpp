@@ -878,6 +878,8 @@ void PhotoGrid::layout() {
         y = s.end;
     }
     m_totalHeight = y + m_gridUnit;
+    // Compounding flicks top out where the whole view passes in about three seconds
+    m_momentum.setTopSpeed(m_totalHeight / 3.0);
     m_laidWidth = width();
     m_needLayout = false;
 

@@ -104,7 +104,7 @@ Defaults; commands can be rebound with **Configure Keyboard Shortcuts…** (view
 | **Global** | `Alt+Left` / `Alt+Right` | Previous / next prime folder, restoring its state |
 | **Global** | `Esc` | Deselect, or close the photo view / folders panel |
 | **Global** | `Ctrl+Alt+R` | Keep `/` at the top of the folder tree |
-| **Global** | `Ctrl+O` / `Ctrl+L` / `Ctrl+F` / `Ctrl+,` / `Ctrl+Alt+,` | Open folder / Edit path / Filter / Settings / Shortcuts |
+| **Global** | `Ctrl+O` / `Ctrl+L` / `Ctrl+F` (or `/`) / `Ctrl+,` / `Ctrl+Alt+,` | Open folder / Edit path / Filter / Settings / Shortcuts |
 | **Global** | `F11` / `F5` / `Q` | Fullscreen / Refresh / Quit |
 | **File Tree** | `Up`/`Down` / `Left`/`Right` / `Enter` / `Tab` | Navigate / Collapse & Expand / Go to the folder (again to open it) / Focus main view |
 | **Overview** | `Up`/`Down`/`Left`/`Right` | Clear selection (with undo banner) & move cursor |

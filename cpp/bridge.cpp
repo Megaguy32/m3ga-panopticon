@@ -1189,7 +1189,7 @@ void BridgeController::setupActions() {
         [this] { requestOpenFolderDialog(); });
     add("edit_location", QStringLiteral("Edit Location"), "edit-entry", any, {K(Qt::CTRL | Qt::Key_L)},
         [this] { requestFocusPathBar(); });
-    add("filter", QStringLiteral("Filter Photos"), "search", grid, {K(Qt::CTRL | Qt::Key_F)},
+    add("filter", QStringLiteral("Filter Photos"), "search", grid, {K(Qt::CTRL | Qt::Key_F), K(Qt::Key_Slash)},
         [this] { requestFocusSearchBar(); });
     add("refresh", QStringLiteral("Refresh"), "view-refresh", any, {K(Qt::Key_F5)},
         [this] { refresh(); });
