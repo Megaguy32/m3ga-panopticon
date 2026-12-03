@@ -1391,6 +1391,7 @@ QVariantMap BridgeController::aboutInfo() const {
         {QStringLiteral("description"), about.shortDescription()},
         {QStringLiteral("homepage"), about.homepage()},
         {QStringLiteral("bugs"), about.bugAddress()},
+        {QStringLiteral("release"), about.homepage() + QStringLiteral("/releases/tag/v") + about.version()},
         {QStringLiteral("license"), about.licenses().isEmpty() ? QString() : about.licenses().first().name(KAboutLicense::FullName)},
         {QStringLiteral("qt"), QString::fromLatin1(qVersion())},
         {QStringLiteral("frameworks"), KCoreAddons::versionString()},

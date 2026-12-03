@@ -77,8 +77,13 @@ Window {
         Kirigami.FormLayout {
             Layout.alignment: Qt.AlignHCenter
             Kirigami.UrlButton {
-                Kirigami.FormData.label: "Website:"
+                Kirigami.FormData.label: "GitHub:"
                 url: info.homepage
+            }
+            Kirigami.UrlButton {
+                Kirigami.FormData.label: "Release:"
+                url: info.release
+                text: "v" + info.version + " release notes"
             }
             Kirigami.UrlButton {
                 Kirigami.FormData.label: "Report a bug:"
