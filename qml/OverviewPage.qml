@@ -347,131 +347,8 @@ Item {
         }
     }
 
-    // ── Photo card, one per photo shown ─────────────────────────────────────
-    Component {
-        id: cardComponent
-
-        Rectangle {
-            id: photoCard
-            // A card whose photo has just arrived fades in (the grid calls this), on
-            // the render thread
-            function appear() { cardAppear.restart() }
-            OpacityAnimator { id: cardAppear; target: photoCard; from: 0; to: 1; duration: Kirigami.Units.shortDuration }
-            onVisibleChanged: if (!visible) { cardAppear.stop(); opacity = 1 }
-            property int photoIndex: -1
-            property string fileName
-            property string filePath
-            property string thumbUrl
-            property bool selected
-            property bool current
-            readonly property bool navCursor: current && AppController.pendingPath.length === 0
-
-            radius: Kirigami.Units.cornerRadius
-            color: selected ? Qt.tint(Kirigami.Theme.backgroundColor, Qt.alpha(Kirigami.Theme.highlightColor, 0.24))
-                            : (tileMouse.containsMouse ? Kirigami.Theme.alternateBackgroundColor
-                                                       : Kirigami.Theme.backgroundColor)
-            border.width: selected ? 2 : 1
-            border.color: selected ? Kirigami.Theme.highlightColor
-                                   : (tileMouse.containsMouse ? Qt.alpha(Kirigami.Theme.highlightColor, 0.45)
-                                                              : Qt.alpha(Kirigami.Theme.textColor, 0.16))
-
-            Rectangle {
-                id: thumbWell
-                anchors.top: parent.top
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.margins: grid.restCardPadding
-                height: grid.restCardSize - grid.restCardPadding * 2
-                radius: Math.max(2, Kirigami.Units.cornerRadius - 2)
-                color: "#16181d"
-
-                // Until its thumbnail arrives, a card is its name and an empty well: that is
-                // the placeholder, and it is drawn at once in the space reserved for it
-
-                // Enlarged photos stay pixel-exact (nearest neighbour); reduced ones
-                // are filtered, which keeps them free of jagged artifacts
-                Image {
-                    id: thumbImage
-                    anchors.fill: parent
-                    anchors.margins: Math.min(2, grid.restCardPadding)
-                    source: photoCard.thumbUrl
-                    sourceSize.width: grid.thumbSize
-                    sourceSize.height: grid.thumbSize
-                    retainWhileLoading: true
-                    fillMode: Image.PreserveAspectFit
-                    asynchronous: true
-                    cache: true
-                    smooth: implicitWidth > paintedWidth + 1
-                    opacity: status === Image.Ready ? 1 : 0
-                    Behavior on opacity { OpacityAnimator { duration: Kirigami.Units.shortDuration } }
-                }
-            }
-
-            Text {
-                color: Kirigami.Theme.textColor
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                anchors.leftMargin: Kirigami.Units.smallSpacing + 2
-                anchors.rightMargin: Kirigami.Units.smallSpacing + 2
-                anchors.bottomMargin: Kirigami.Units.smallSpacing
-                text: photoCard.fileName
-                visible: grid.restCaptionRoom > 0
-                opacity: grid.restCaptionRoom
-                font.pointSize: Kirigami.Theme.smallFont.pointSize * grid.restTextZoom
-                font.bold: photoCard.selected || photoCard.current
-                horizontalAlignment: Text.AlignHCenter
-                elide: Text.ElideMiddle
-            }
-
-            MouseArea {
-                id: tileMouse
-                anchors.fill: parent
-                hoverEnabled: true
-                acceptedButtons: Qt.LeftButton | Qt.RightButton
-                cursorShape: Qt.PointingHandCursor
-                onClicked: (mouse) => grid.photoClicked(photoCard.photoIndex, mouse.button, mouse.modifiers)
-                onDoubleClicked: (mouse) => { if (mouse.button === Qt.LeftButton) grid.photoActivated(photoCard.photoIndex) }
-            }
-
-            // Gwenview-style corner + / − selection button
-            Rectangle {
-                id: cornerPlusBtn
-                anchors.top: parent.top
-                anchors.left: parent.left
-                anchors.margins: 8
-                width: 24
-                height: 24
-                radius: 12
-                z: 4
-                // Tab reaches it on the card under the cursor
-                readonly property bool navTarget: photoCard.current
-                readonly property bool shown: photoCard.selected || tileMouse.containsMouse || plusMouse.containsMouse
-                                              || KeyNav.focusItem === cornerPlusBtn
-                visible: (shown || photoCard.current) && grid.restCell >= 70
-                opacity: shown ? 1 : 0
-                color: photoCard.selected ? Kirigami.Theme.highlightColor : Qt.rgba(0.10, 0.12, 0.15, 0.85)
-                border.width: 1.5
-                border.color: photoCard.selected ? "#ffffff" : Qt.rgba(1, 1, 1, 0.72)
-
-                Text {
-                    anchors.centerIn: parent
-                    text: photoCard.selected ? "−" : "+"
-                    color: "#ffffff"
-                    font.bold: true
-                    font.pixelSize: 15
-                }
-
-                MouseArea {
-                    id: plusMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: grid.togglePhotoSelected(photoCard.photoIndex)
-                }
-            }
-        }
-    }
+    // The photo cards are not items: the grid draws them itself, straight into the scene
+    // graph (cpp/cardlayer.h), from the theme colours below.
 
     // ── Overlays the grid positions ──────────────────────────────────────────
     // The prime cursor's outline; a faint shadow while the view has not the keyboard
@@ -794,7 +671,11 @@ Item {
                 anchors.rightMargin: Kirigami.Units.smallSpacing
                 controller: AppController
                 headerDelegate: headerComponent
-                cardDelegate: cardComponent
+                backgroundColor: Kirigami.Theme.backgroundColor
+                alternateBackgroundColor: Kirigami.Theme.alternateBackgroundColor
+                highlightColor: Kirigami.Theme.highlightColor
+                textColor: Kirigami.Theme.textColor
+                cornerRadius: Kirigami.Units.cornerRadius
                 cursorDelegate: cursorComponent
                 dropDelegate: dropComponent
                 bandDelegate: bandComponent

@@ -31,6 +31,7 @@ class QJSEngine;
 
 class KActionCollection;
 class FolderWatcher;
+class ThumbService;
 class KUrlCompletion;
 class QAction;
 class QDropEvent;
@@ -221,6 +222,9 @@ public:
     void lowerTreeTop();
     QString treeCurrentFolder() const;
     void setNavigator(KeyboardNavigator *navigator);
+    // The thumbnails the photo grid draws (owned by the application's start-up)
+    void setThumbService(ThumbService *service) { m_thumbService = service; }
+    ThumbService *thumbService() const { return m_thumbService; }
     // Lets go of thumbnails nobody is looking at (the grid calls this only when memory is short)
     void trimThumbnailCache() { if (m_trimThumbsFn) m_trimThumbsFn(); }
 
@@ -355,6 +359,8 @@ public:
     Q_INVOKABLE void movePageDown(int mode = 0);
     Q_INVOKABLE void moveHome(int mode = 0);
     Q_INVOKABLE void moveEnd(int mode = 0);
+    // Home and End: the start or end of the cursor's row
+    Q_INVOKABLE void moveRowEdge(int mode, bool end);
 
     // Directory Navigation
     Q_INVOKABLE void goUpDirectory();
@@ -467,6 +473,7 @@ private:
     std::shared_ptr<LastFullImageCache> m_fullCache;
     std::function<void()> m_clearThumbsFn;
     std::function<void()> m_trimThumbsFn;
+    ThumbService *m_thumbService = nullptr;
 
     int m_selectionRevision = 0;
     int m_minimapRevision = 0;

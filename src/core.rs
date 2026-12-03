@@ -2107,6 +2107,29 @@ impl AppCore {
         }
     }
 
+    /// Home and End: the first or last photo of the row the cursor is in. In the
+    /// viewer they still mean the first and last photo.
+    pub fn move_row_edge_with_mode(&mut self, mode: NavMode, end: bool) -> bool {
+        if self.view_mode == ViewMode::Viewer {
+            return if end { self.move_end_with_mode(mode) } else { self.move_home_with_mode(mode) };
+        }
+        let CursorTarget::Photo(photo) = self.cursor else {
+            return false;
+        };
+        let Some(pos) = self.photo_positions.get(photo) else {
+            return false;
+        };
+        let Some(ModelRow::Photos { photo_indices, .. }) = self.rows.get(pos.list_row) else {
+            return false;
+        };
+        let target = if end { photo_indices.last() } else { photo_indices.first() };
+        let Some(&target) = target else {
+            return false;
+        };
+        self.apply_cursor_with_mode(CursorTarget::Photo(target), mode, true);
+        true
+    }
+
     pub fn select_photo(&mut self, idx: i32) -> bool {
         self.click_photo(idx, NavMode::Normal)
     }

@@ -26,10 +26,16 @@ class PhotoGrid : public QQuickItem {
     QML_ELEMENT
     Q_PROPERTY(QObject *controller READ controller WRITE setController NOTIFY controllerChanged FINAL)
     Q_PROPERTY(QQmlComponent *headerDelegate MEMBER m_headerDelegate NOTIFY delegatesChanged FINAL)
-    Q_PROPERTY(QQmlComponent *cardDelegate MEMBER m_cardDelegate NOTIFY delegatesChanged FINAL)
     Q_PROPERTY(QQmlComponent *cursorDelegate MEMBER m_cursorDelegate NOTIFY delegatesChanged FINAL)
     Q_PROPERTY(QQmlComponent *dropDelegate MEMBER m_dropDelegate NOTIFY delegatesChanged FINAL)
     Q_PROPERTY(QQmlComponent *bandDelegate MEMBER m_bandDelegate NOTIFY delegatesChanged FINAL)
+
+    // The theme's colours, for the cards drawn by the grid itself
+    Q_PROPERTY(QColor backgroundColor MEMBER m_background NOTIFY colorsChanged FINAL)
+    Q_PROPERTY(QColor alternateBackgroundColor MEMBER m_alternate NOTIFY colorsChanged FINAL)
+    Q_PROPERTY(QColor highlightColor MEMBER m_highlight NOTIFY colorsChanged FINAL)
+    Q_PROPERTY(QColor textColor MEMBER m_textColor NOTIFY colorsChanged FINAL)
+    Q_PROPERTY(qreal cornerRadius MEMBER m_cornerRadius NOTIFY colorsChanged FINAL)
 
     // Kirigami units, handed over once by QML
     Q_PROPERTY(qreal gridUnit MEMBER m_gridUnit NOTIFY unitsChanged FINAL)
@@ -131,6 +137,7 @@ public:
 signals:
     void controllerChanged();
     void delegatesChanged();
+    void colorsChanged();
     void unitsChanged();
     void zoomChanged();
     void resizingChanged();
@@ -146,6 +153,10 @@ signals:
     void emptyMenuRequested(qreal x, qreal y, bool atPointer);
 
 protected:
+    QSGNode *updatePaintNode(QSGNode *old, UpdatePaintNodeData *) override;
+    void hoverMoveEvent(QHoverEvent *event) override;
+    void hoverLeaveEvent(QHoverEvent *event) override;
+    void mouseDoubleClickEvent(QMouseEvent *event) override;
     void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
     void updatePolish() override;
     void itemChange(ItemChange change, const ItemChangeData &value) override;
@@ -197,7 +208,7 @@ private:
         int first = 0;
         int count = 0;
         bool loaded = false;
-        int prefilled = 0; // how many of its cards have been made ahead of the view
+        int requested = 0; // how many of its thumbnails have been asked for
         // When it appeared and when its photos arrived (m_clock): what is new fades in
         qint64 bornAt = -1;
         qint64 loadedAt = -1;
@@ -223,8 +234,10 @@ private:
     struct Anchor {
         bool valid = false;
         bool cursor = false;   // the cursor's item, wherever it is now
-        int photo = -1;        // a photo in the anchored row, or -1 for a header
-        QString folder;        // the header's folder when photo < 0
+        // Anchored by folder and row, never by a photo's number: when folders arrive above
+        // the view every later number shifts, but a folder stays where it is in the order
+        int offset = -1;       // an item of the anchored row, as its place within the folder; -1 for the header
+        QString folder;        // the folder the row (or header) belongs to
         qreal fraction = 0;    // how far down the row
         qreal viewY = 0;       // where on screen
     };
@@ -247,10 +260,12 @@ private:
                         const QVector<std::pair<QString, QPointF>> &wanted, bool header,
                         const std::function<quint64(int)> &stampOf,
                         const std::function<void(QQuickItem *, int)> &fill);
-    void fillCard(QQuickItem *item, const Photo &photo);
     void fillHeader(QQuickItem *item, const Section &section);
     void refreshStates();
-    void feedThumbnails();
+    // Asks for the thumbnails around the view while it is still
+    void prefetch();
+    QRectF cardRectOf(int index) const;
+    bool onBadge(QPointF point, int index) const;
     // Only while the machine is short of memory: unloads the thumbnails of hidden
     // cards, farthest from the view first. They load again when the cards return.
     void relieveMemory();
@@ -291,7 +306,6 @@ private:
 
     QPointer<BridgeController> m_ctrl;
     QPointer<QQmlComponent> m_headerDelegate;
-    QPointer<QQmlComponent> m_cardDelegate;
     QPointer<QQmlComponent> m_cursorDelegate;
     QPointer<QQmlComponent> m_dropDelegate;
     QPointer<QQmlComponent> m_bandDelegate;
@@ -326,7 +340,13 @@ private:
     // Whenever the view last moved or its content changed: items are made ahead only
     // while it has been still for a moment
     QElapsedTimer m_motion;
-    void prefill();
+    QColor m_background, m_alternate, m_highlight, m_textColor;
+    qreal m_cornerRadius = 4;
+    int m_hoverIndex = -1;    // the photo under the pointer
+    int m_pressIndex = -1;    // the photo the press began on, and whether on its button
+    bool m_pressBadge = false;
+    bool m_releaseFar = false;
+    int m_prefetchDim = 0;
     bool m_createDeferred = false;
     bool m_stale = false;
     bool m_reloadQueued = false;
@@ -339,8 +359,6 @@ private:
     Anchor m_pendingAnchor;
 
     QQuickItem *m_content = nullptr;
-    QHash<QString, Live> m_cards;
-    QVector<QPointer<QQuickItem>> m_thumbQueue;
     QHash<QString, Live> m_headers;
     // Items are made once, as their photo or folder streams into view, and stay:
     // out of view they are only hidden, with their thumbnail still loaded

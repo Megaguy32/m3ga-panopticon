@@ -35,6 +35,7 @@ cxx_qt_import_crate(
 add_executable(m3ga-panopticon
     cpp/main.cpp
     cpp/profile.cpp cpp/profile.h
+    cpp/cardlayer.cpp cpp/cardlayer.h cpp/thumbservice.h
     cpp/folderwatcher.cpp cpp/folderwatcher.h
     cpp/bridge.cpp cpp/bridge.h
     cpp/navigation.cpp cpp/navigation.h

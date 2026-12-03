@@ -1,5 +1,6 @@
 #include "bridge.h"
 #include "bc7.h"
+#include "thumbservice.h"
 #include "memorypressure.h"
 #include "priority.h"
 #include "profile.h"
@@ -345,6 +346,72 @@ private:
     QThreadPool m_pool;
 };
 
+// The grid's route to thumbnails: the same cache and decoders as the image provider, but
+// asked for directly, so a card needs no QML image item
+class ThumbServiceImpl : public ThumbService {
+public:
+    explicit ThumbServiceImpl(std::shared_ptr<ThumbLruCache> cache) : m_cache(std::move(cache)) {
+        m_pool.setMaxThreadCount(qMax(2, QThread::idealThreadCount() / 2));
+        m_pool.setThreadPriority(QThread::LowPriority);
+        m_pool.setObjectName(QStringLiteral("pano-thumbs"));
+    }
+
+    bool request(const QString &path, int maxDim, int priority) override {
+        const ThumbLruCache::Key key{path, maxDim};
+        {
+            QMutexLocker lock(&m_cache->mutex);
+            if (m_cache->lookup.contains(key)) {
+                return true;
+            }
+        }
+        {
+            QMutexLocker lock(&m_mutex);
+            if (m_inflight.contains(key)) {
+                return false;
+            }
+            m_inflight.insert(key);
+        }
+        m_pool.start(QRunnable::create([this, key] {
+            priority::giveWay(priority::Decoding);
+            PANO_PROFILE("thumbnail: read + decode");
+            Thumb t = make_thumb(decode_thumbnail(key.first, key.second), key.second);
+            m_cache->insert(key, t);
+            QMetaObject::invokeMethod(this, [this, key] {
+                {
+                    QMutexLocker lock(&m_mutex);
+                    m_inflight.remove(key);
+                }
+                notifyReady(key.first);
+            }, Qt::QueuedConnection);
+        }), priority);
+        return false;
+    }
+
+    QSGTexture *makeTexture(const QString &path, int maxDim, QQuickWindow *window, QSize *size) override {
+        Thumb t;
+        if (!m_cache->tryGet({path, maxDim}, &t)) {
+            return nullptr;
+        }
+        if (!t.bc7.isEmpty()) {
+            *size = t.size;
+            return Bc7TextureFactory(t.bc7, t.size).createTexture(window);
+        }
+        *size = t.image.size();
+        return window->createTextureFromImage(t.image);
+    }
+
+    int pending() const override {
+        QMutexLocker lock(&const_cast<ThumbServiceImpl *>(this)->m_mutex);
+        return int(m_inflight.size());
+    }
+
+private:
+    std::shared_ptr<ThumbLruCache> m_cache;
+    QThreadPool m_pool;
+    QMutex m_mutex;
+    QSet<ThumbLruCache::Key> m_inflight;
+};
+
 // ── Exact 1:1 Native Full-Resolution Image Provider ──────────────────────────
 
 class ExactFullProvider : public QQuickImageProvider {
@@ -574,12 +641,18 @@ protected:
         case Qt::Key_PageDown:
             m_ctrl->movePageDown(navMode);
             return true;
+        // Home and End run to the start and end of the row; with Ctrl, of the whole
+        // view. Shift extends the selection either way.
         case Qt::Key_Home:
-            m_ctrl->moveHome(navMode);
+        case Qt::Key_End: {
+            const int mode = (mods & Qt::ShiftModifier) ? 2 : 0;
+            if (mods & Qt::ControlModifier) {
+                key == Qt::Key_Home ? m_ctrl->moveHome(mode) : m_ctrl->moveEnd(mode);
+            } else {
+                m_ctrl->moveRowEdge(mode, key == Qt::Key_End);
+            }
             return true;
-        case Qt::Key_End:
-            m_ctrl->moveEnd(navMode);
-            return true;
+        }
         default:
             return false;
         }
@@ -2662,6 +2735,12 @@ void BridgeController::moveHome(int mode) {
     }
 }
 
+void BridgeController::moveRowEdge(int mode, bool end) {
+    if (rcore::move_row_edge(*m_core, mode, end)) {
+        syncCurrentPhotoCache(true);
+    }
+}
+
 void BridgeController::moveEnd(int mode) {
     if (rcore::move_end(*m_core, mode)) {
         syncCurrentPhotoCache(true);
@@ -3242,6 +3321,8 @@ extern "C" int cpp_run_kirigami_app(
 
     QQmlApplicationEngine engine;
     engine.addImageProvider(QStringLiteral("thumb"), new NearestThumbProvider(thumbCache));
+    ThumbServiceImpl thumbService(thumbCache);
+    controller.setThumbService(&thumbService);
     engine.addImageProvider(QStringLiteral("full"), new ExactFullProvider(fullCache));
     // QML reaches the controller and the navigator as the AppController and KeyNav singletons
     KeyboardNavigator navigator(&controller);

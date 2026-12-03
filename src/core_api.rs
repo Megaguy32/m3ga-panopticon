@@ -203,6 +203,8 @@ pub mod ffi {
         fn jump_rows(core: &mut AppCore, delta: i64, mode: i32) -> bool;
         fn move_home(core: &mut AppCore, mode: i32) -> bool;
         fn move_end(core: &mut AppCore, mode: i32) -> bool;
+        /// Home / End: the start or end of the cursor's row
+        fn move_row_edge(core: &mut AppCore, mode: i32, end: bool) -> bool;
         /// The folder to offer in the breadcrumbs if the cursor could not move up
         fn cursor_up(core: &mut AppCore) -> QString;
 
@@ -642,6 +644,10 @@ fn jump_rows(core: &mut AppCore, delta: i64, mode: i32) -> bool {
 
 fn move_home(core: &mut AppCore, mode: i32) -> bool {
     core.move_home_with_mode(nav_mode(mode))
+}
+
+fn move_row_edge(core: &mut AppCore, mode: i32, end: bool) -> bool {
+    core.move_row_edge_with_mode(nav_mode(mode), end)
 }
 
 fn move_end(core: &mut AppCore, mode: i32) -> bool {

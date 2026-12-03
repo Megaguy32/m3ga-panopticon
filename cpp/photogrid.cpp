@@ -1,12 +1,16 @@
 #include "photogrid.h"
+#include "cardlayer.h"
 #include "memorypressure.h"
+#include "thumbservice.h"
 #include "profile.h"
 
 #include <malloc.h>
 
 #include <algorithm>
 
+#include <QFontDatabase>
 #include <QGuiApplication>
+#include <QHoverEvent>
 #include <QSGGeometryNode>
 #include <QSGVertexColorMaterial>
 #include <QQmlContext>
@@ -61,6 +65,8 @@ int clickModeFor(int mods) {
 PhotoGrid::PhotoGrid(QQuickItem *parent) : QQuickItem(parent) {
     setClip(true);
     setAcceptedMouseButtons(Qt::LeftButton | Qt::RightButton);
+    setAcceptHoverEvents(true);
+    setFlag(ItemHasContents); // the cards are drawn into the scene graph, see cardlayer.h
     setFiltersChildMouseEvents(true);
     m_content = new QQuickItem(this);
     m_clock.start();
@@ -70,33 +76,18 @@ PhotoGrid::PhotoGrid(QQuickItem *parent) : QQuickItem(parent) {
     m_memoryWatch.setInterval(1500);
     connect(&m_memoryWatch, &QTimer::timeout, this, &PhotoGrid::relieveMemory);
     m_memoryWatch.start();
+    connect(this, &PhotoGrid::colorsChanged, this, [this] { update(); });
     m_rest = m_m = metricsFor(1, 1, 0);
 }
 
 void PhotoGrid::relieveMemory() {
-    if (!m_ctrl || m_retired.isEmpty() || !memory::low()) {
+    if (!m_ctrl || !memory::low()) {
         return;
     }
     PANO_PROFILE("grid: release thumbnails (memory short)");
-    const qreal centre = m_position + height() / 2;
-    QVector<std::pair<qreal, QString>> loaded;
-    for (auto it = m_retired.cbegin(); it != m_retired.cend(); ++it) {
-        if (!it->item->property("thumbUrl").toString().isEmpty()) {
-            loaded.append({qAbs(it->item->y() - centre), it.key()});
-        }
-    }
-    if (loaded.isEmpty()) {
-        return;
-    }
-    std::sort(loaded.begin(), loaded.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
-    const int batch = std::min<int>(400, int(loaded.size()));
-    for (int i = 0; i < batch; ++i) {
-        Live &live = m_retired[loaded[i].second];
-        live.item->setProperty("thumbUrl", QString());
-        live.item->setProperty("wantedThumb", QString());
-        live.stamp = 0; // filled again, and its thumbnail requested again, on return
-    }
-    m_ctrl->trimThumbnailCache();
+    m_ctrl->trimThumbnailCache(); // the cache lets go of its least recently used half
+    m_releaseFar = true;          // and the cards of what is far from the view
+    update();
     malloc_trim(0);
 }
 
@@ -124,6 +115,10 @@ void PhotoGrid::setController(QObject *object) {
         return;
     }
     connect(ctrl, &BridgeController::sectionsChanged, this, &PhotoGrid::reloadLater);
+    // A thumbnail that has been decoded is drawn in the next frame
+    if (ThumbService *thumbs = ctrl->thumbService()) {
+        connect(thumbs, &ThumbService::ready, this, [this] { update(); });
+    }
 
     connect(ctrl, &BridgeController::selectionChanged, this, [this] {
         refreshStates();
@@ -542,35 +537,6 @@ void PhotoGrid::itemChange(ItemChange change, const ItemChangeData &value) {
 }
 
 // Runs once per frame, before the frame is drawn, however many changes asked for it
-// Thumbnails, most of them already cached, would otherwise all be uploaded to the
-// GPU in the frame after a jump (some 150 at once, a quarter of a second). They
-// are handed out a few per frame, those on screen first.
-void PhotoGrid::feedThumbnails() {
-    PANO_PROFILE("grid: hand out thumbnails");
-    const QRectF view(0, m_position, width(), height());
-    int budget = kThumbsPerFrame;
-    for (int pass = 0; pass < 2 && budget > 0; ++pass) {
-        for (auto it = m_thumbQueue.begin(); it != m_thumbQueue.end() && budget > 0;) {
-            QQuickItem *item = *it;
-            if (!item) {
-                it = m_thumbQueue.erase(it);
-                continue;
-            }
-            const bool onScreen = view.intersects(QRectF(item->position(), item->size() * item->scale()));
-            if (pass == 0 && !onScreen) {
-                ++it;
-                continue;
-            }
-            item->setProperty("thumbUrl", item->property("wantedThumb"));
-            --budget;
-            it = m_thumbQueue.erase(it);
-        }
-    }
-    if (!m_thumbQueue.isEmpty()) {
-        requestFrames();
-    }
-}
-
 void PhotoGrid::updatePolish() {
     if (m_needLayout) {
         layout();
@@ -579,34 +545,32 @@ void PhotoGrid::updatePolish() {
         placeOverlays();
     }
     stream();
-    feedThumbnails();
-    prefill();
+    prefetch();
+    update(); // the cards are drawn from what the grid knows now
 }
 
-// Makes the cards of everything around the view while it is still, nearest first, and
-// keeps them hidden with their thumbnails on the way: scrolling then only reveals them
-void PhotoGrid::prefill() {
-    constexpr int kMaxItems = 30000; // beyond this a library is too big to keep all as items
-    if (!m_ctrl || m_sections.isEmpty() || m_laidWidth < 0 || m_needLayout || m_createDeferred) {
+// While the view is still, asks for the thumbnails of everything around it, nearest first, so
+// that scrolling finds them decoded: they are decoded on background threads, kept for the
+// session, and drawn as soon as they are ready. Nothing here makes a UI object.
+void PhotoGrid::prefetch() {
+    ThumbService *thumbs = m_ctrl ? m_ctrl->thumbService() : nullptr;
+    if (!thumbs || m_sections.isEmpty() || m_laidWidth < 0 || m_needLayout) {
         return;
     }
-    if (!m_motion.isValid() || m_motion.elapsed() < 250 || memory::low()
-        || m_cards.size() + m_retired.size() >= kMaxItems) {
-        if (!m_motion.isValid()) {
-            m_motion.start();
+    if (m_prefetchDim != m_thumbSize) {
+        m_prefetchDim = m_thumbSize;
+        for (Section &sec : m_sections) {
+            sec.requested = 0;
         }
-        QTimer::singleShot(120, this, [this] { polish(); }); // looked at again soon
+    }
+    if (memory::low()) {
         return;
     }
-    PANO_PROFILE("grid: make cards ahead");
-    QElapsedTimer budget;
-    budget.start();
-    const qreal cell = m_rest.cell / std::max<qreal>(m_rest.cell, 1);
-    const qreal cardScale = m_m.cell / m_rest.cell;
-    Q_UNUSED(cell)
+    const qreal centre = m_position + height() / 2;
     const int at = std::max(0, sectionAt(m_position));
+    int budget = 240;
     bool more = false;
-    for (int step = 0; step < 2 * m_sections.size() && !more; ++step) {
+    for (int step = 0; step < 2 * m_sections.size() && budget > 0; ++step) {
         const int s = step % 2 == 0 ? at + step / 2 : at - 1 - step / 2;
         if (s < 0 || s >= m_sections.size()) {
             if (at + step / 2 >= m_sections.size() && at - 1 - step / 2 < 0) {
@@ -615,35 +579,165 @@ void PhotoGrid::prefill() {
             continue;
         }
         Section &sec = m_sections[s];
-        if (sec.count == 0 || sec.collapsed || sec.prefilled >= sec.count) {
+        if (sec.count == 0 || sec.collapsed || sec.requested >= sec.count) {
             continue;
         }
         if (!sec.loaded && !loadSection(s)) {
             continue;
         }
-        for (; sec.prefilled < sec.photos.size(); ++sec.prefilled) {
-            const Photo &p = sec.photos[sec.prefilled];
-            if (m_cards.contains(p.path) || m_retired.contains(p.path)) {
-                continue;
-            }
-            if (budget.elapsed() >= 8) {
-                more = true;
-                break;
-            }
-            QQuickItem *item = createItem(m_cardDelegate);
-            if (!item) {
-                continue;
-            }
-            fillCard(item, p);
-            item->setVisible(false);
-            item->setSize(QSizeF(m_rest.cardSize, m_rest.cardHeight));
-            item->setTransformOrigin(QQuickItem::TopLeft);
-            item->setScale(cardScale);
-            m_retired.insert(p.path, {item, quint64(qHashMulti(2, p.index, p.path, p.name, p.thumb)) | 1});
+        if (thumbs->pending() > 500) {
+            more = true;
+            break;
+        }
+        for (; sec.requested < sec.photos.size() && budget > 0; ++sec.requested, --budget) {
+            const int row = sec.requested / std::max(1, m_m.columns);
+            const qreal y = sec.photosY + row * m_m.rowHeight;
+            const int priority = 1'000'000 - int(std::min<qreal>(1'000'000, std::abs(y - centre)));
+            thumbs->request(sec.photos[sec.requested].path, m_prefetchDim, priority);
+        }
+        if (sec.requested < sec.count) {
+            more = true;
         }
     }
-    if (more) {
-        QTimer::singleShot(0, this, [this] { polish(); });
+    if (more || budget <= 0) {
+        QTimer::singleShot(60, this, [this] { polish(); });
+    }
+}
+
+// The cards in view, described from plain data for the card layer to draw
+QSGNode *PhotoGrid::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
+    auto *layer = static_cast<CardLayer *>(old);
+    ThumbService *thumbs = m_ctrl ? m_ctrl->thumbService() : nullptr;
+    if (!thumbs || !window() || m_laidWidth < 0 || m_sections.isEmpty()) {
+        delete old;
+        return nullptr;
+    }
+    if (!layer) {
+        layer = new CardLayer(window(), thumbs);
+    }
+    PANO_PROFILE("cards: describe");
+    const qreal top = m_position - 40;
+    const qreal bottom = m_position + height() + 40;
+    const qreal step = m_m.cell + m_m.gap;
+    const qreal centre = m_position + height() / 2;
+    const qint64 now = m_clock.elapsed();
+    const int columns = std::max(1, m_m.columns);
+    const int cursor = m_ctrl->cursorPhotoIndex();
+    auto ramp = [](qreal t) { return std::clamp(t, 0.0, 1.0); };
+
+    QVector<CardDraw> cards;
+    for (int s = std::max(0, sectionAt(top)); s < m_sections.size(); ++s) {
+        const Section &sec = m_sections[s];
+        if (sec.headerY > bottom) {
+            break;
+        }
+        if (sec.end < top || sec.collapsed || sec.count == 0) {
+            continue;
+        }
+        // The folder arrives in stages: its header, then its space with empty cards, then
+        // the cards' names and pictures. A folder that was there already is simply drawn.
+        qreal frame = 1;
+        qreal detail = sec.loaded ? 1 : 0;
+        if (sec.bornAt >= 0 && now - sec.bornAt < 1000) {
+            frame = ramp((now - sec.bornAt - 80) / 180.0);
+            detail = sec.loaded ? ramp((now - std::max<qint64>(sec.loadedAt, sec.bornAt + 260)) / 160.0) : 0;
+        } else if (sec.loaded && sec.loadedAt >= 0 && now - sec.loadedAt < 400) {
+            detail = ramp((now - sec.loadedAt) / 160.0);
+        }
+        const int firstRow = std::max(0, int(std::floor((top - sec.photosY) / m_m.rowHeight)));
+        const int lastRow = int(std::ceil((bottom - sec.photosY) / m_m.rowHeight));
+        const int last = std::min(sec.count, (lastRow + 1) * columns);
+        for (int i = firstRow * columns; i < last; ++i) {
+            CardDraw card;
+            const qreal y = std::round(sec.photosY + (i / columns) * m_m.rowHeight);
+            card.rect = QRectF(std::round((i % columns) * step), y, m_m.cardSize, m_m.cardHeight);
+            card.frame = frame;
+            card.detail = detail;
+            if (sec.loaded && i < sec.photos.size()) {
+                const Photo &p = sec.photos[i];
+                card.name = p.name;
+                card.thumbKey = p.thumb;
+                card.thumbPath = p.path;
+                card.priority = 2'000'000 - int(std::min<qreal>(1'000'000, std::abs(y - centre)));
+                card.selected = m_ctrl->isPhotoSelected(p.index);
+                card.current = p.index == cursor;
+                card.hovered = p.index == m_hoverIndex;
+                card.badge = (card.selected || card.hovered) && m_m.cell >= 70;
+            }
+            cards.append(card);
+        }
+    }
+
+    CardStyle style;
+    style.background = m_background.isValid() ? m_background : QColor(0x20, 0x22, 0x26);
+    style.alternate = m_alternate.isValid() ? m_alternate : QColor(0x2a, 0x2d, 0x32);
+    style.highlight = m_highlight.isValid() ? m_highlight : QColor(0x3d, 0xae, 0xe9);
+    style.text = m_textColor.isValid() ? m_textColor : QColor(0xef, 0xf0, 0xf1);
+    style.cornerRadius = m_cornerRadius;
+    style.padding = m_rest.cardPadding;
+    style.restCard = m_rest.cardSize;
+    style.restCaption = m_rest.captionHeight;
+    style.scale = m_rest.cell > 0 ? m_m.cell / m_rest.cell : 1;
+    style.captionRoom = m_rest.captionRoom;
+    style.margin = m_smallSpacing + 2;
+    style.font = QFontDatabase::systemFont(QFontDatabase::SmallestReadableFont);
+    style.font.setPointSizeF(style.font.pointSizeF() * restTextZoom());
+    style.thumbDim = m_thumbSize;
+    style.badgesFit = m_m.cell >= 70;
+    style.releaseFar = m_releaseFar;
+    m_releaseFar = false;
+
+    if (layer->update(cards, style, m_position)) {
+        QMetaObject::invokeMethod(this, [this] { update(); }, Qt::QueuedConnection);
+    }
+    return layer;
+}
+
+// ── Hover, and clicks on cards (there is no item under the pointer to take them) ──────────
+
+QRectF PhotoGrid::cardRectOf(int index) const {
+    const auto [s, i] = locate(index);
+    if (s < 0) {
+        return {};
+    }
+    const Section &sec = m_sections[s];
+    const int columns = std::max(1, m_m.columns);
+    return QRectF((i % columns) * (m_m.cell + m_m.gap), sec.photosY + (i / columns) * m_m.rowHeight, m_m.cardSize,
+                  m_m.cardHeight);
+}
+
+// Whether a point (in the grid's coordinates) is on the + / − button of card `index`
+bool PhotoGrid::onBadge(QPointF point, int index) const {
+    if (index < 0 || m_m.cell < 70) {
+        return false;
+    }
+    const qreal scale = m_rest.cell > 0 ? m_m.cell / m_rest.cell : 1;
+    const QRectF card = cardRectOf(index).translated(0, -m_position);
+    const QRectF button(card.left() + 8 * scale, card.top() + 8 * scale, 24 * scale, 24 * scale);
+    return button.contains(point);
+}
+
+void PhotoGrid::hoverMoveEvent(QHoverEvent *event) {
+    const int index = photoAt(event->position());
+    setCursor(index >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
+    if (index != m_hoverIndex) {
+        m_hoverIndex = index;
+        update();
+    }
+}
+
+void PhotoGrid::hoverLeaveEvent(QHoverEvent *) {
+    if (m_hoverIndex >= 0) {
+        m_hoverIndex = -1;
+        update();
+    }
+}
+
+void PhotoGrid::mouseDoubleClickEvent(QMouseEvent *event) {
+    const int index = photoAt(event->position());
+    m_pressed = false;
+    if (index >= 0 && event->button() == Qt::LeftButton) {
+        photoActivated(index);
     }
 }
 
@@ -687,18 +781,20 @@ PhotoGrid::Anchor PhotoGrid::anchorAt(qreal viewY) const {
     }
     const int row = std::max(0, int((logical - section.photosY) / m_m.rowHeight));
     const int i = std::min<int>(section.count - 1, row * m_m.columns);
-    anchor.photo = section.first + i;
+    anchor.folder = section.folderPath;
+    anchor.offset = i;
     anchor.fraction = (logical - (section.photosY + row * m_m.rowHeight)) / m_m.rowHeight;
     return anchor;
 }
 
 qreal PhotoGrid::anchorTarget(const Anchor &anchor) const {
-    if (anchor.photo >= 0) {
-        const auto [s, i] = locate(anchor.photo);
-        if (s < 0) {
+    if (anchor.offset >= 0) {
+        const auto found = m_sectionOf.constFind(anchor.folder);
+        if (found == m_sectionOf.cend()) {
             return -1;
         }
-        const Section &section = m_sections[s];
+        const Section &section = m_sections[*found];
+        const int i = std::min(anchor.offset, std::max(0, section.count - 1));
         const qreal rowY = section.photosY + (i / m_m.columns) * m_m.rowHeight;
         return rowY + anchor.fraction * m_m.rowHeight - anchor.viewY;
     }
@@ -764,7 +860,7 @@ void PhotoGrid::layout() {
 // ── Items ────────────────────────────────────────────────────────────────────
 
 QQuickItem *PhotoGrid::createItem(QQmlComponent *component) {
-    PANO_PROFILE(component == m_headerDelegate ? "QML: create header" : (component == m_cardDelegate ? "QML: create card" : "QML: create overlay"));
+    PANO_PROFILE(component == m_headerDelegate ? "QML: create header" : "QML: create overlay");
     if (!component) {
         return nullptr;
     }
@@ -783,22 +879,6 @@ QQuickItem *PhotoGrid::createItem(QQmlComponent *component) {
     item->setParentItem(m_content);
     component->completeCreate();
     return item;
-}
-
-void PhotoGrid::fillCard(QQuickItem *item, const Photo &photo) {
-    PANO_PROFILE("QML: fill card");
-    item->setProperty("photoIndex", photo.index);
-    item->setProperty("fileName", photo.name);
-    item->setProperty("filePath", photo.path);
-    // The picture is handed over later, a few per frame (see feedThumbnails);
-    // until then a reused card shows an empty well, never its previous photo
-    if (item->property("thumbUrl").toString() != photo.thumb) {
-        item->setProperty("thumbUrl", QString());
-        item->setProperty("wantedThumb", photo.thumb);
-        m_thumbQueue.append(item);
-    }
-    item->setProperty("selected", m_ctrl && m_ctrl->isPhotoSelected(photo.index));
-    item->setProperty("current", m_ctrl && m_ctrl->cursorPhotoIndex() == photo.index);
 }
 
 void PhotoGrid::fillHeader(QQuickItem *item, const Section &s) {
@@ -829,12 +909,9 @@ void PhotoGrid::place() {
     m_placing = true;
     const qreal top = m_position - kMargin;
     const qreal bottom = m_position + height() + kMargin;
-    const qreal step = m_m.cell + m_m.gap;
 
     QVector<std::pair<QString, QPointF>> wantedHeaders;
     QVector<int> headerSections;
-    QVector<std::pair<QString, QPointF>> wantedCards;
-    QVector<std::pair<int, int>> cardPhotos;
     QHash<QString, int> seen;
     auto unique = [&seen](const QString &key) {
         const int n = seen.value(key, 0);
@@ -854,16 +931,6 @@ void PhotoGrid::place() {
                                   QPointF(0, std::round(section.headerY))});
             headerSections.append(s);
         }
-        const int firstRow = std::max(0, int(std::floor((top - section.photosY) / m_m.rowHeight)));
-        const int lastRow = int(std::ceil((bottom - section.photosY) / m_m.rowHeight));
-        // Not streamed in yet: its space stays reserved
-        const int last = section.loaded ? std::min<int>(section.photos.size(), lastRow * m_m.columns) : 0;
-        for (int i = firstRow * m_m.columns; i < last; ++i) {
-            wantedCards.append({unique(section.photos[i].path),
-                                QPointF(std::round((i % m_m.columns) * step),
-                                        std::round(section.photosY + (i / m_m.columns) * m_m.rowHeight))});
-            cardPhotos.append({s, i});
-        }
     }
 
     // An item is filled again only when what it shows changed: re-setting a
@@ -878,22 +945,9 @@ void PhotoGrid::place() {
             return quint64(qHashMulti(1, s.stamp, s.sectionIndex)) | 1;
         },
         [&](QQuickItem *item, int k) { fillHeader(item, m_sections[headerSections[k]]); });
-    const QVector<int> freshCards = assign(m_cards, m_cardDelegate, wantedCards, false,
-        [&](int k) {
-            const Photo &p = m_sections[cardPhotos[k].first].photos[cardPhotos[k].second];
-            return quint64(qHashMulti(2, p.index, p.path, p.name, p.thumb)) | 1;
-        },
-        [&](QQuickItem *item, int k) {
-            fillCard(item, m_sections[cardPhotos[k].first].photos[cardPhotos[k].second]);
-        });
     for (int k : freshHeaders) {
         if (isNew(m_sections[headerSections[k]].bornAt)) {
             QMetaObject::invokeMethod(m_headers.value(wantedHeaders[k].first).item, "appear");
-        }
-    }
-    for (int k : freshCards) {
-        if (isNew(m_sections[cardPhotos[k].first].loadedAt)) {
-            QMetaObject::invokeMethod(m_cards.value(wantedCards[k].first).item, "appear");
         }
     }
     if (m_createDeferred) {
@@ -901,12 +955,6 @@ void PhotoGrid::place() {
     }
 
     // Sizes: laid out at rest, scaled by the GPU while a zoom moves
-    const qreal cardScale = m_m.cell / m_rest.cell;
-    for (const Live &live : std::as_const(m_cards)) {
-        live.item->setSize(QSizeF(m_rest.cardSize, m_rest.cardHeight));
-        live.item->setTransformOrigin(QQuickItem::TopLeft);
-        live.item->setScale(cardScale);
-    }
     const qreal headerScale = m_zoom / m_restZoom;
     for (int k = 0; k < wantedHeaders.size(); ++k) {
         const Section &section = m_sections[headerSections[k]];
@@ -988,16 +1036,12 @@ void PhotoGrid::refreshStates() {
     }
     const int cursor = m_ctrl->cursorPhotoIndex();
     const QString cursorFolder = m_ctrl->cursorFolderPath();
-    for (const Live &live : std::as_const(m_cards)) {
-        const int index = live.item->property("photoIndex").toInt();
-        live.item->setProperty("selected", m_ctrl->isPhotoSelected(index));
-        live.item->setProperty("current", index == cursor);
-    }
     for (const Live &live : std::as_const(m_headers)) {
         const QString path = live.item->property("folderPath").toString();
         live.item->setProperty("selected", m_ctrl->isFolderSelected(path));
         live.item->setProperty("current", cursor < 0 && path == cursorFolder);
     }
+    update(); // the cards are drawn from the selection as it is now
     emit selectionStateChanged();
 }
 
@@ -1285,11 +1329,7 @@ void PhotoGrid::requestFrames() {
 // before anything is laid out or drawn
 void PhotoGrid::onFrame() {
     const qint64 now = m_clock.elapsed();
-    if (!m_thumbQueue.isEmpty()) {
-        polish(); // hand out the next few thumbnails
-    }
-    const bool active = m_following || m_momentum.running() || m_zoomAnim.running || m_factorAnim.running || m_banding
-                        || !m_thumbQueue.isEmpty();
+    const bool active = m_following || m_momentum.running() || m_zoomAnim.running || m_factorAnim.running || m_banding;
     if (!active) {
         m_lastFrame = -1;
         return;
@@ -1515,8 +1555,14 @@ void PhotoGrid::mousePressEvent(QMouseEvent *event) {
     }
     event->accept();
     m_ctrl->setTreeFocused(false);
+    m_pressIndex = photoAt(event->position());
+    m_pressBadge = onBadge(event->position(), m_pressIndex);
     if (event->button() == Qt::RightButton) {
-        emit emptyMenuRequested(event->position().x(), event->position().y(), true);
+        if (m_pressIndex >= 0) {
+            photoClicked(m_pressIndex, Qt::RightButton, int(event->modifiers()));
+        } else {
+            emit emptyMenuRequested(event->position().x(), event->position().y(), true);
+        }
         return;
     }
     beginPress(event->position(), event->modifiers());
@@ -1529,6 +1575,16 @@ void PhotoGrid::mouseMoveEvent(QMouseEvent *event) {
 void PhotoGrid::mouseReleaseEvent(QMouseEvent *event) {
     if (m_banding) {
         endBand();
+        return;
+    }
+    // A click on a card selects it; on its corner button, toggles it
+    if (m_pressed && !m_dragDecided && event->button() == Qt::LeftButton && m_pressIndex >= 0) {
+        if (m_pressBadge) {
+            togglePhotoSelected(m_pressIndex);
+        } else {
+            photoClicked(m_pressIndex, Qt::LeftButton, int(m_pressMods));
+        }
+        m_pressed = false;
         return;
     }
     // A click on empty space deselects, as on a desktop
@@ -1652,6 +1708,7 @@ void PhotoGrid::openFolder(const QString &path) {
 
 void PhotoGrid::togglePhotoSelected(int index) {
     if (m_ctrl) {
+        holdCamera(); // never move what is being clicked
         m_ctrl->setTreeFocused(false);
         m_ctrl->togglePhotoSelection(index);
     }
@@ -1659,6 +1716,7 @@ void PhotoGrid::togglePhotoSelected(int index) {
 
 void PhotoGrid::toggleFolderSelected(const QString &path) {
     if (m_ctrl) {
+        holdCamera();
         m_ctrl->setTreeFocused(false);
         m_ctrl->toggleFolderSelection(path);
     }
