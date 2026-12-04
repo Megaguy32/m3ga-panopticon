@@ -608,6 +608,7 @@ protected:
         // Real pointer input and moves focus away from the Tab ring.
         if (event->spontaneous()) {
             if (event->type() == QEvent::MouseButtonPress) {
+                m_pending.clear(); // a half-typed chord ends here: the keys are the view's again
                 m_nav->hideAccelerators();
                 m_nav->clearFocus();
                 releaseReadOnlyText(static_cast<QMouseEvent *>(event)->position());
@@ -621,6 +622,7 @@ protected:
             m_nav->altReleased();
         }
         if (event->type() == QEvent::WindowDeactivate) {
+            m_pending.clear();
             m_ctrl->panKeyReleased(0); // the releases will go to another window
         }
         if (event->type() == QEvent::KeyRelease && !static_cast<QKeyEvent *>(event)->isAutoRepeat()) {
@@ -643,7 +645,10 @@ protected:
             }
             return false;
         }
-        if (key == Qt::Key_Shift || key == Qt::Key_Control
+        // A key Qt has no name for arrives as 0 (Fn on some laptops, ahead of Home or PgUp).
+        // It must not start a chord: an empty sequence is the beginning of every shortcut, and
+        // each key after it would be swallowed.
+        if (key == 0 || key == Qt::Key_Shift || key == Qt::Key_Control
             || key == Qt::Key_Meta || key == Qt::Key_AltGr || key == Qt::Key_unknown) {
             return false;
         }
@@ -3599,6 +3604,14 @@ int run_automated_self_test(QQuickWindow *win, BridgeController *ctrl) {
 
     if (ctrl->totalPhotos() != 10) return fail("Expected 10 recursive photos");
     if (ctrl->totalSections() != 4) return fail("Expected 4 ls-R sections");
+
+    // A key without a name (Fn on some laptops, sent ahead of Home or PgUp) must not swallow the keyboard
+    ctrl->selectPhoto(0);
+    for (const Qt::KeyboardModifiers mods : {Qt::KeyboardModifiers(Qt::NoModifier), Qt::KeyboardModifiers(Qt::ControlModifier)}) {
+        send_key(win, Qt::Key(0), mods);
+    }
+    send_key(win, Qt::Key_Right);
+    if (ctrl->cursorPhotoIndex() != 1) return fail("An unnamed key (Fn) must not swallow the keys after it");
 
     // 1. Test Multi-Selection (Shift+Right, Ctrl+Right, Ctrl+Space), Clear Banner & Restore (Ctrl+Shift+Z)
     ctrl->selectPhoto(0);

@@ -5,9 +5,15 @@ versions follow [Semantic Versioning](https://semver.org/) (0.x: anything may ch
 
 ## [Unreleased]
 
+## [0.0.3] - 2026-12-04
+
 ### Added
 - The About window shows the icon assembling itself, from the ground up, each time it opens (a still icon where
   animations are switched off).
+
+### Fixed
+- Pressing a key that has no name, such as `Fn` on some laptops (so `Fn`+arrows for Home, End, PgUp and PgDn), no
+  longer swallows every key after it. A click or switching windows now also abandons a half-typed key sequence.
 
 ## [0.0.2] - 2026-12-04
 
