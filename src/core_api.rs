@@ -193,6 +193,11 @@ pub mod ffi {
         fn select_photo(core: &mut AppCore, index: i32) -> bool;
         fn click_photo(core: &mut AppCore, index: i32, mode: i32) -> bool;
         fn click_folder(core: &mut AppCore, folder: &QString, mode: i32) -> bool;
+        fn focus_photo(core: &mut AppCore, index: i32) -> bool;
+        fn focus_folder(core: &mut AppCore, folder: &QString) -> bool;
+        fn rename_asked(core: &mut AppCore, from_tree: bool);
+        fn rename_done(core: &mut AppCore, old: &QStringList, new_paths: &QStringList);
+        fn take_rename_shown(core: &mut AppCore) -> bool;
         fn toggle_photo_selection(core: &mut AppCore, index: i32) -> bool;
         fn toggle_folder_selection(core: &mut AppCore, folder: &QString) -> bool;
         fn toggle_cursor_selection(core: &mut AppCore) -> bool;
@@ -233,6 +238,7 @@ pub mod ffi {
         fn is_folder_collapsed(core: &AppCore, folder: &QString) -> bool;
         fn toggle_folder_collapsed(core: &mut AppCore, folder: &QString) -> bool;
         fn toggle_collapse_selected_or_current(core: &mut AppCore) -> bool;
+        fn expand_selected_or_current(core: &mut AppCore) -> bool;
 
         // ── Folders panel
         fn tree_current_index(core: &AppCore) -> i32;
@@ -285,6 +291,13 @@ fn string_list<I: IntoIterator<Item = String>>(items: I) -> QStringList {
         list.append(QString::from(&item));
     }
     QStringList::from(&list)
+}
+
+fn strings(list: &QStringList) -> Vec<String> {
+    QList::<QString>::from(list)
+        .iter()
+        .map(String::from)
+        .collect()
 }
 
 fn nav_mode(mode: i32) -> NavMode {
@@ -631,6 +644,26 @@ fn click_folder(core: &mut AppCore, folder: &QString, mode: i32) -> bool {
     core.click_folder(&String::from(folder), nav_mode(mode))
 }
 
+fn focus_photo(core: &mut AppCore, index: i32) -> bool {
+    core.focus_photo(index)
+}
+
+fn focus_folder(core: &mut AppCore, folder: &QString) -> bool {
+    core.focus_folder(&String::from(folder))
+}
+
+fn rename_asked(core: &mut AppCore, from_tree: bool) {
+    core.rename_asked(from_tree);
+}
+
+fn rename_done(core: &mut AppCore, old: &QStringList, new_paths: &QStringList) {
+    core.rename_done(&strings(old), &strings(new_paths));
+}
+
+fn take_rename_shown(core: &mut AppCore) -> bool {
+    core.take_rename_shown()
+}
+
 fn toggle_photo_selection(core: &mut AppCore, index: i32) -> bool {
     core.toggle_photo_selection(index)
 }
@@ -664,10 +697,7 @@ fn update_band(core: &mut AppCore, indices: &[i32], folders: &QStringList, mode:
         .iter()
         .filter_map(|&i| usize::try_from(i).ok())
         .collect();
-    let folders: Vec<String> = QList::<QString>::from(folders)
-        .iter()
-        .map(String::from)
-        .collect();
+    let folders = strings(folders);
     core.update_band(&covered, &folders, mode)
 }
 
@@ -757,6 +787,10 @@ fn toggle_folder_collapsed(core: &mut AppCore, folder: &QString) -> bool {
 
 fn toggle_collapse_selected_or_current(core: &mut AppCore) -> bool {
     core.toggle_collapse_selected_or_current()
+}
+
+fn expand_selected_or_current(core: &mut AppCore) -> bool {
+    core.expand_selected_or_current()
 }
 
 // ── Folders panel ────────────────────────────────────────────────────────────

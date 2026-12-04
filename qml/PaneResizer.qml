@@ -10,6 +10,8 @@ Item {
     id: resizer
 
     property bool active: false
+    // Whether a point of the window is on a file or folder of the view
+    property var itemUnder: function(point) { return false }
     property string current: "main"
 
     // Provided by the window
@@ -160,6 +162,13 @@ Item {
             } else {
                 // The minimap lies within the main view, so it is tried first
                 const name = ["map", "tree", "location", "status", "main"].find(n => resizer.inside(n, point))
+                // A file or folder in the view is never only a pane: the click ends
+                // the mode and goes on to it
+                if (name === "main" && resizer.itemUnder(point)) {
+                    resizer.setActive(false)
+                    mouse.accepted = false
+                    return
+                }
                 if (name)
                     resizer.current = name
             }

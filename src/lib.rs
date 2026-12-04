@@ -11,6 +11,7 @@ mod grid;
 mod intake;
 mod model;
 mod priority;
+mod rename;
 mod scan;
 mod scan_notifier;
 mod tree_model;

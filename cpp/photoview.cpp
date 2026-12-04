@@ -471,7 +471,7 @@ void PhotoView::onFrame() {
 
 void PhotoView::mousePressEvent(QMouseEvent *event) {
     if (m_ctrl) {
-        m_ctrl->setTreeFocused(false);
+        m_ctrl->takeKeyboard(); // a click on the picture takes the keyboard from wherever it was
     }
     m_momentum.stop();
     if (event->button() == Qt::RightButton) {

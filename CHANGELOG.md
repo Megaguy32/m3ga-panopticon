@@ -3,6 +3,35 @@
 All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/) (0.x: anything may change).
 
+## [Unreleased]
+
+## [0.0.2] - 2026-12-04
+
+### Added
+- Expand Selected Folders (`Alt+Shift+'`, the folder context menu and the Folder menu): opens every selected folder
+  that is folded, or the one under the cursor, and never folds anything.
+- A view that stands still is shown sharp: the pictures in and near it are scaled from the originals to exactly their
+  size on screen, uncompressed. Scrolling uses the compact (BC7) thumbnails as before, and only a few screens of sharp
+  pictures are ever kept.
+
+### Changed
+- Renaming keeps the focus and the selection on the renamed items (also in the folder panel, the viewer, and on undo),
+  and folded or flattened folders stay so under their new name.
+- The camera follows the prime focus: every keyboard move centres the focused photo or folder, and it stays there
+  through changes of the layout (flattening, files arriving above it, a zoom) until you scroll or click.
+- `PageUp` / `PageDown` move by a viewful of what is on screen, keeping the column, instead of five rows.
+
+### Fixed
+- When the focused file or folder disappears (deleted, or moved by another program) its neighbour takes the focus,
+  instead of the top of the view.
+- After zooming in, cards already on screen take the larger thumbnail, instead of staying blurry.
+- A click on the viewed picture, the minimap, a folder's chevron or a subfolder chip also takes the keyboard back from
+  the panels, a text field or the breadcrumb.
+- A cursor key brings the view back to the focus also when the focus has nowhere to go (the first or last item).
+- Flattening or unflattening no longer throws the cursor to the top when the folder header it was on disappears.
+- A click on a file or folder takes the keyboard back from the aggregates pane (also while renaming) and from pane
+  resize mode, as it did from the filter; right-clicking a selected item and the corner toggle focus it too.
+
 ## [0.0.1] - 2026-12-03
 
 ### Added

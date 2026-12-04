@@ -22,6 +22,8 @@ public:
     // Each call replaces the last: whatever it no longer lists is dropped from the queue,
     // so the view's thumbnails are always decoded before anything else, and never behind
     // thumbnails for a place the view has already left.
+    // A negative maxDim asks for the sharp version: the picture scaled to exactly -maxDim
+    // pixels and left uncompressed. Those are kept only for what is being looked at.
     struct Want {
         QString path;
         int maxDim = 256;

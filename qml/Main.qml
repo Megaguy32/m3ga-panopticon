@@ -501,6 +501,7 @@ Kirigami.ApplicationWindow {
             title: "F&older"
             ActionItem { command: "go_up" }
             ActionItem { command: "collapse_folder" }
+            ActionItem { command: "expand_selected" }
             ActionItem { command: "flatten_folder" }
             ActionItem { command: "refresh" }
             QQC2.MenuSeparator {}
@@ -963,6 +964,9 @@ Kirigami.ApplicationWindow {
             naturalTop: locationBar.naturalHeight
             naturalBottom: statusBar.naturalHeight
             focusedPane: mainPage.focusedPane
+            itemUnder: function(point) {
+                return AppController.viewMode === "viewer" || overviewPage.itemUnder(point) // the viewed picture counts
+            }
         }
 
         Item {

@@ -118,6 +118,8 @@ public:
     Q_INVOKABLE void openContextMenu();
     // The folder a file drop at a point of the grid would go into
     Q_INVOKABLE QString dropTargetAt(qreal x, qreal y) const;
+    // Whether a photo or a folder header is under a point of the window
+    Q_INVOKABLE bool itemUnder(qreal x, qreal y) const;
     Q_INVOKABLE void jumpTo(qreal y);
     Q_INVOKABLE void smoothTo(qreal y);
 
@@ -293,6 +295,10 @@ private:
     void stopMotion();
     void showCursor();
     void holdCamera();
+    // Where the camera wants to be for the focused item: the item in the middle
+    qreal cameraFor(const QRectF &cursor) const;
+    // PageUp / PageDown: the focus moves a viewful, measured on the layout
+    void page(int direction, int mode);
     void smoothBy(qreal delta);
     void zoomWheel(QWheelEvent *event);
     void startAnim(Ease &ease, qreal from, qreal to);
@@ -368,6 +374,7 @@ private:
     // out of view they are only hidden, with their thumbnail still loaded
     QHash<QString, Live> m_retired;
     QTimer m_memoryWatch;
+    QTimer m_still; // fires when the view has stood still long enough to sharpen it
     QQuickItem *m_cursorItem = nullptr;
     QQuickItem *m_dropItem = nullptr;
     QQuickItem *m_bandItem = nullptr;
@@ -377,6 +384,9 @@ private:
     qreal m_position = 0;
     qreal m_target = 0;
     bool m_following = false;
+    // The camera belongs to the prime focus, through any change of the geometry,
+    // until the user steers it (wheel, touchpad, minimap, a press in the view)
+    bool m_follow = false;
     bool m_cameraHeld = false;
     // Where the focused item last sat in the view, and, after a prime-folder change, where
     // the new focus is to be put once it appears (-1: nowhere)

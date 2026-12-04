@@ -21,6 +21,8 @@ namespace {
 constexpr int kWarmTexturesPerFrame = 14; // cards outside the view; those in view are never held back
 constexpr int kWarmTextsPerFrame = 60;
 constexpr int kKeepDetails = 1600;
+constexpr int kSharpPerFrame = 4;            // uncompressed uploads: a few per frame
+constexpr qsizetype kSharpBytes = 96 << 20;  // of sharp pictures on the GPU
 
 using Vertex = QSGGeometry::ColoredPoint2D;
 
@@ -103,6 +105,11 @@ struct CardLayer::Detail {
     QSGSimpleTextureNode *image = nullptr;
     QSGTexture *texture = nullptr;
     QSize textureSize;
+    int textureDim = 0;
+    QSGTexture *sharp = nullptr;
+    QSize sharpSize;
+    int sharpDim = 0;
+    qsizetype *sharpBytes = nullptr; // the layer's total
     QSGTextNode *text = nullptr;
     QString textKey;
     QSGTextNode *badgeText = nullptr;
@@ -115,6 +122,15 @@ struct CardLayer::Detail {
         delete image;
         delete opacity;
         delete texture;
+        forgetSharp();
+    }
+
+    void forgetSharp() {
+        if (sharp) {
+            *sharpBytes -= qsizetype(sharpSize.width()) * sharpSize.height() * 4;
+            delete sharp;
+            sharp = nullptr;
+        }
     }
 };
 
@@ -159,14 +175,17 @@ CardLayer::Detail *CardLayer::ready(const CardDraw &card, const CardStyle &style
     Detail *d = detailFor(card.thumbKey.isEmpty() ? card.name : card.thumbKey);
     d->lastUsed = m_frame;
     // The picture
-    if (!d->texture && !card.thumbKey.isEmpty()) {
+    // (also after a zoom, which asks for another size: the old one stays until that is there)
+    if (!card.thumbKey.isEmpty() && (!d->texture || d->textureDim != style.thumbDim)) {
         if (!limited || textures < kWarmTexturesPerFrame) {
             QSize size;
             if (QSGTexture *t = m_thumbs->makeTexture(card.thumbPath, style.thumbDim, m_window, &size)) {
-                d->texture = t;
-                d->textureSize = size;
                 d->image->setTexture(t);
                 d->image->setOwnsTexture(false);
+                delete d->texture;
+                d->texture = t;
+                d->textureSize = size;
+                d->textureDim = style.thumbDim;
                 ++textures;
             } else {
                 m_missing.append({card.priority, card.thumbPath});
@@ -211,6 +230,53 @@ CardLayer::Detail *CardLayer::ready(const CardDraw &card, const CardStyle &style
     return d;
 }
 
+void CardLayer::sharpen(const CardDraw &card, const CardStyle &style, Detail *d, int &uploads, bool &more) {
+    if (!card.sharp || style.sharpDim <= 0 || !d->texture || (d->sharp && d->sharpDim == style.sharpDim)) {
+        return;
+    }
+    // A picture smaller than its place is shown as it is
+    if (std::max(d->textureSize.width(), d->textureSize.height()) < style.sharpDim - 3) {
+        return;
+    }
+    if (uploads >= kSharpPerFrame) {
+        more = true;
+        return;
+    }
+    QSize size;
+    if (QSGTexture *t = m_thumbs->makeTexture(card.thumbPath, -style.sharpDim, m_window, &size)) {
+        d->image->setTexture(d->texture); // not the one about to go
+        d->forgetSharp();
+        d->sharp = t;
+        d->sharpSize = size;
+        d->sharpDim = style.sharpDim;
+        d->sharpBytes = &m_sharpBytes;
+        m_sharpBytes += qsizetype(size.width()) * size.height() * 4;
+        ++uploads;
+    } else {
+        m_blurred.append({card.priority, card.thumbPath});
+    }
+}
+
+void CardLayer::dropSharp() {
+    if (m_sharpBytes <= kSharpBytes) {
+        return;
+    }
+    QVector<Detail *> idle;
+    for (Detail *d : std::as_const(m_detail)) {
+        if (d->sharp && d->lastUsed != m_frame) {
+            idle.append(d);
+        }
+    }
+    std::sort(idle.begin(), idle.end(), [](const Detail *a, const Detail *b) { return a->lastUsed < b->lastUsed; });
+    for (Detail *d : std::as_const(idle)) {
+        if (m_sharpBytes <= kSharpBytes) {
+            break;
+        }
+        d->image->setTexture(d->texture);
+        d->forgetSharp();
+    }
+}
+
 bool CardLayer::update(const QVector<CardDraw> &cards, const CardStyle &style, qreal scroll) {
     PANO_PROFILE("cards: build scene graph");
     ++m_frame;
@@ -229,6 +295,8 @@ bool CardLayer::update(const QVector<CardDraw> &cards, const CardStyle &style, q
     }
 
     m_missing.clear();
+    m_blurred.clear();
+    int sharpUploads = 0;
     QVector<Vertex> back;
     QVector<Vertex> badges;
     back.reserve(cards.size() * 180);
@@ -242,7 +310,8 @@ bool CardLayer::update(const QVector<CardDraw> &cards, const CardStyle &style, q
         const QRectF r = card.rect;
         if (card.warm) {
             if (card.detail > 0 && !card.thumbKey.isEmpty()) {
-                ready(card, style, true, warmTextures, warmTexts, more);
+                Detail *d = ready(card, style, true, warmTextures, warmTexts, more);
+                sharpen(card, style, d, sharpUploads, more);
             }
             continue;
         }
@@ -268,16 +337,30 @@ bool CardLayer::update(const QVector<CardDraw> &cards, const CardStyle &style, q
         d->opacity->setOpacity(card.detail);
 
         // The picture
+        sharpen(card, style, d, sharpUploads, more);
         if (d->texture) {
             const QRectF area = well.adjusted(2, 2, -2, -2);
-            const QSizeF fit = QSizeF(d->textureSize).scaled(area.size(), Qt::KeepAspectRatio);
+            const bool sharp = d->sharp && d->sharpDim == style.sharpDim;
+            QSGTexture *shown = sharp ? d->sharp : d->texture;
+            if (d->image->texture() != shown) {
+                d->image->setTexture(shown);
+            }
+            const QSizeF fit = sharp ? QSizeF(d->sharpSize) / style.pixelRatio
+                                     : QSizeF(d->textureSize).scaled(area.size(), Qt::KeepAspectRatio);
             QRectF at(QPointF(0, 0), fit);
             at.moveCenter(area.center());
-            at = QRectF(std::round(at.x()), std::round(at.y()), std::round(at.width()), std::round(at.height()));
+            if (sharp) {
+                // One texel to one screen pixel, so also starting on one
+                const QPointF shift = style.origin - QPointF(0, std::round(scroll));
+                const QPointF on = (at.topLeft() + shift) * style.pixelRatio;
+                at.moveTopLeft(QPointF(std::round(on.x()), std::round(on.y())) / style.pixelRatio - shift);
+            } else {
+                at = QRectF(std::round(at.x()), std::round(at.y()), std::round(at.width()), std::round(at.height()));
+            }
             d->image->setRect(at);
             // Pictures smaller than their place are enlarged pixel-exactly
-            d->image->setFiltering(d->textureSize.width() < at.width() - 1 ? QSGTexture::Nearest
-                                                                          : QSGTexture::Linear);
+            d->image->setFiltering(!sharp && d->textureSize.width() < at.width() - 1 ? QSGTexture::Nearest
+                                                                                    : QSGTexture::Linear);
             if (!d->image->parent()) {
                 d->opacity->appendChildNode(d->image);
             }
@@ -347,6 +430,12 @@ bool CardLayer::update(const QVector<CardDraw> &cards, const CardStyle &style, q
     for (const auto &m : std::as_const(m_missing)) {
         wanted.append({m.second, style.thumbDim});
     }
+    // Sharp pictures only after every card has one
+    std::sort(m_blurred.begin(), m_blurred.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+    for (const auto &m : std::as_const(m_blurred)) {
+        wanted.append({m.second, -style.sharpDim});
+    }
+    dropSharp();
     m_thumbs->wantNow(wanted);
     trim(style.releaseFar);
     return more;

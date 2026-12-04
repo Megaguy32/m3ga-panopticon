@@ -143,6 +143,7 @@ struct ThumbLruCache {
 
     QMutex mutex;
     qsizetype bytes = 0;
+    qsizetype cap = 0; // 0: kept for the session
     std::list<std::pair<Key, Thumb>> items;
     QHash<Key, ListIt> lookup;
 
@@ -171,6 +172,12 @@ struct ThumbLruCache {
         bytes += img.bytes();
         if (memory::low()) {
             trimLocked();
+        }
+        while (cap > 0 && bytes > cap && items.size() > 1) {
+            auto last = std::prev(items.end());
+            bytes -= last->second.bytes();
+            lookup.remove(last->first);
+            items.pop_back();
         }
     }
 
@@ -271,6 +278,18 @@ static Thumb make_thumb(const QImage &img, int maxDim) {
     }
     t.bc7 = bc7::encode(fitted);
     t.size = fitted.size();
+    return t;
+}
+
+// The sharp version of what is being looked at: scaled from twice the size or more straight
+// to the pixels it covers on screen, and not compressed
+static Thumb make_sharp(const QString &path, int dim) {
+    QImage img = decode_thumbnail(path, dim * 2);
+    if (img.width() > dim || img.height() > dim) {
+        img = img.scaled(dim, dim, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    }
+    Thumb t;
+    t.image = img;
     return t;
 }
 
@@ -379,8 +398,10 @@ private:
 // asked for directly, so a card needs no QML image item
 class ThumbServiceImpl : public ThumbService {
 public:
-    explicit ThumbServiceImpl(std::shared_ptr<ThumbLruCache> cache) : m_cache(std::move(cache)) {
+    ThumbServiceImpl(std::shared_ptr<ThumbLruCache> cache, std::shared_ptr<ThumbLruCache> sharp)
+        : m_cache(std::move(cache)), m_sharp(std::move(sharp)) {
         const int workers = qMax(2, QThread::idealThreadCount() / 2);
+        m_sharpLimit = workers - 1; // one is always free for what has no picture at all
         for (int i = 0; i < workers; ++i) {
             m_threads.emplace_back([this] { work(); });
         }
@@ -432,7 +453,7 @@ public:
 
     QSGTexture *makeTexture(const QString &path, int maxDim, QQuickWindow *window, QSize *size) override {
         Thumb t;
-        if (!m_cache->tryGet({path, maxDim}, &t)) {
+        if (!cacheFor({path, maxDim}).tryGet({path, maxDim}, &t)) {
             return nullptr;
         }
         if (!t.bc7.isEmpty()) {
@@ -451,9 +472,12 @@ public:
 private:
     using Key = ThumbLruCache::Key;
 
+    ThumbLruCache &cacheFor(const Key &key) { return key.second < 0 ? *m_sharp : *m_cache; }
+
     bool cached(const Key &key) {
-        QMutexLocker lock(&m_cache->mutex);
-        return m_cache->lookup.contains(key);
+        ThumbLruCache &cache = cacheFor(key);
+        QMutexLocker lock(&cache.mutex);
+        return cache.lookup.contains(key);
     }
 
     // One worker: the view's queue first, the background's only when the view's is empty
@@ -469,9 +493,12 @@ private:
                     }
                     bool found = false;
                     for (QVector<Key> *queue : {&m_view, &m_background}) {
-                        while (!queue->isEmpty()) {
-                            key = queue->first();
-                            queue->removeFirst();
+                        for (qsizetype i = 0; i < queue->size();) {
+                            if (queue->at(i).second < 0 && m_sharpRunning >= m_sharpLimit) {
+                                ++i; // left for later
+                                continue;
+                            }
+                            key = queue->takeAt(i);
                             if (!m_running.contains(key) && !cached(key)) {
                                 found = true;
                                 break;
@@ -487,14 +514,22 @@ private:
                     m_wake.wait(&m_mutex);
                 }
                 m_running.insert(key);
+                m_sharpRunning += key.second < 0;
             }
-            {
+            if (key.second < 0) {
+                PANO_PROFILE("thumbnail: sharp");
+                m_sharp->insert(key, make_sharp(key.first, -key.second));
+            } else {
                 PANO_PROFILE("thumbnail: read + decode");
                 m_cache->insert(key, make_thumb(decode_thumbnail(key.first, key.second), key.second));
             }
             {
                 QMutexLocker lock(&m_mutex);
                 m_running.remove(key);
+                if (key.second < 0) {
+                    --m_sharpRunning;
+                    m_wake.wakeAll();
+                }
                 if (m_stop) {
                     return;
                 }
@@ -504,6 +539,9 @@ private:
     }
 
     std::shared_ptr<ThumbLruCache> m_cache;
+    std::shared_ptr<ThumbLruCache> m_sharp;
+    int m_sharpRunning = 0;
+    int m_sharpLimit = 1;
     std::vector<std::thread> m_threads;
     QMutex m_mutex;
     QWaitCondition m_wake;
@@ -1128,6 +1166,9 @@ void BridgeController::showDiskChanges() {
             emit ensureVisibleRequested(rows.list_row, rows.header_row);
         }
     }
+    if (rcore::take_rename_shown(*m_core)) {
+        syncCurrentPhotoCache(true); // the renamed item has moved: the view goes with it
+    }
 }
 
 // Listings are taken in as they arrive (cheap); the core decides when the view
@@ -1359,6 +1400,9 @@ void BridgeController::setupActions() {
     add("collapse_folder", QStringLiteral("Collapse / Expand Folder"), "view-list-details", grid,
         {K(Qt::ALT | Qt::Key_Apostrophe), K(Qt::ALT | Qt::Key_QuoteDbl)},
         [this] { toggleCollapseSelectedOrCurrent(); });
+    add("expand_selected", QStringLiteral("Expand Selected Folders"), "expand-all", grid,
+        {K(Qt::ALT | Qt::SHIFT | Qt::Key_Apostrophe), K(Qt::ALT | Qt::SHIFT | Qt::Key_QuoteDbl)},
+        [this] { expandSelected(); });
     add("toggle_selection", QStringLiteral("Toggle Selection of Current Item"), "edit-select", grid,
         {K(Qt::CTRL | Qt::Key_Space)}, [this] { toggleCursorSelection(); });
     add("select_all", QStringLiteral("Select All"), "edit-select-all", grid,
@@ -2114,6 +2158,18 @@ void BridgeController::clickFolder(const QString &folderPath, int mode) {
     }
 }
 
+void BridgeController::focusPhoto(int index) {
+    if (rcore::focus_photo(*m_core, index)) {
+        syncCurrentPhotoCache(true);
+    }
+}
+
+void BridgeController::focusFolder(const QString &folderPath) {
+    if (rcore::focus_folder(*m_core, folderPath)) {
+        syncCurrentPhotoCache(true);
+    }
+}
+
 void BridgeController::togglePhotoSelection(int index) {
     if (rcore::toggle_photo_selection(*m_core, index)) {
         syncCurrentPhotoCache(false);
@@ -2196,9 +2252,29 @@ void BridgeController::renameItems() {
     for (const QUrl &url : urls) {
         items.append(KFileItem(url));
     }
+    rcore::rename_asked(*m_core, m_treeFocused); // what has the focus, under the old names
     auto *dialog = new KIO::RenameFileDialog(items, nullptr);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
+    connect(dialog, &KIO::RenameFileDialog::renamingFinished, this,
+            [this, urls](const QList<QUrl> &renamed) { followRename(urls, renamed); });
     dialog->open();
+}
+
+// The focus stays on what was renamed
+void BridgeController::followRename(const QList<QUrl> &from, const QList<QUrl> &to) {
+    QStringList before;
+    QStringList after;
+    for (const QUrl &url : from) {
+        before.append(url.toLocalFile());
+    }
+    for (const QUrl &url : to) {
+        after.append(url.toLocalFile());
+    }
+    m_renamedFrom = from;
+    m_renamedTo = to;
+    rcore::rename_done(*m_core, before, after);
+    showDiskChanges();
+    watchLoading();
 }
 
 void BridgeController::createFolder() {
@@ -2244,6 +2320,22 @@ void BridgeController::showInFileManager() {
 
 void BridgeController::undoFileOperation() {
     if (KIO::FileUndoManager::self()->isUndoAvailable()) {
+        const auto there = [](const QList<QUrl> &urls) {
+            return std::all_of(urls.begin(), urls.end(), [](const QUrl &url) { return QFileInfo::exists(url.toLocalFile()); });
+        };
+        // Undoing a rename keeps the focus too. Whether that is what gets undone shows
+        // when it is done: the old names are back
+        if (!m_renamedFrom.isEmpty()) {
+            rcore::rename_asked(*m_core, m_treeFocused);
+            connect(KIO::FileUndoManager::self(), &KIO::FileUndoManager::undoJobFinished, this,
+                    [this, there, from = m_renamedFrom, to = m_renamedTo] {
+                        if (there(from) && !there(to)) {
+                            followRename(to, from);
+                            m_renamedFrom.clear();
+                        }
+                    },
+                    Qt::SingleShotConnection);
+        }
         KIO::FileUndoManager::self()->undo();
     } else {
         emit statusToastRequested(QStringLiteral("There is no file operation to undo"));
@@ -2304,11 +2396,17 @@ void BridgeController::triggerAction(const QString &name) {
     });
 }
 
-void BridgeController::focusMainView() {
+void BridgeController::takeKeyboard() {
     emit resizeModeRequested(false);
     setPendingPath(QString());
-    setTreeFocused(false);
     emit focusMainRequested(); // drops Tab focus and any text editing
+    // After that: a field that loses the keyboard may hand it to its panel
+    setTreeFocused(false);
+    setAggregatesFocused(false);
+}
+
+void BridgeController::focusMainView() {
+    takeKeyboard();
     const rcore::GridRows rows = rcore::current_grid_rows(*m_core);
     if (rows.valid) {
         emit ensureVisibleRequested(rows.list_row, rows.header_row);
@@ -2507,6 +2605,13 @@ void BridgeController::toggleCollapseSelectedOrCurrent() {
     const bool ok = rcore::toggle_collapse_selected_or_current(*m_core);
     syncSections();
     if (ok) {
+        syncCurrentPhotoCache(true);
+    }
+}
+
+void BridgeController::expandSelected() {
+    if (rcore::expand_selected_or_current(*m_core)) {
+        syncSections();
         syncCurrentPhotoCache(true);
     }
 }
@@ -3107,58 +3212,57 @@ void BridgeController::toggleViewMode() {
     }
 }
 
-void BridgeController::moveLeft(int mode) {
-    if (rcore::move_left(*m_core, mode)) {
+// The keyboard has precedence over the camera: wherever it was steered, a cursor
+// key brings it back to the prime focus, also at the ends where nothing moves
+void BridgeController::cursorKeyDone(bool moved) {
+    if (moved) {
         syncCurrentPhotoCache(true);
+        return;
     }
+    const rcore::GridRows rows = rcore::current_grid_rows(*m_core);
+    if (rows.valid && !rcore::is_viewer_mode(*m_core)) {
+        emit ensureVisibleRequested(rows.list_row, rows.header_row);
+    }
+}
+
+void BridgeController::moveLeft(int mode) {
+    cursorKeyDone(rcore::move_left(*m_core, mode));
 }
 
 void BridgeController::moveRight(int mode) {
-    if (rcore::move_right(*m_core, mode)) {
-        syncCurrentPhotoCache(true);
-    }
+    cursorKeyDone(rcore::move_right(*m_core, mode));
 }
 
 void BridgeController::moveUp(int mode) {
-    if (rcore::move_up(*m_core, mode)) {
-        syncCurrentPhotoCache(true);
-    }
+    cursorKeyDone(rcore::move_up(*m_core, mode));
 }
 
 void BridgeController::moveDown(int mode) {
-    if (rcore::move_down(*m_core, mode)) {
-        syncCurrentPhotoCache(true);
-    }
+    cursorKeyDone(rcore::move_down(*m_core, mode));
 }
 
 void BridgeController::movePageUp(int mode) {
-    if (rcore::jump_rows(*m_core, -5, mode)) {
-        syncCurrentPhotoCache(true);
-    }
+    emit pageRequested(-1, mode);
 }
 
 void BridgeController::movePageDown(int mode) {
-    if (rcore::jump_rows(*m_core, 5, mode)) {
-        syncCurrentPhotoCache(true);
-    }
+    emit pageRequested(1, mode);
+}
+
+void BridgeController::jumpRows(int delta, int mode) {
+    cursorKeyDone(rcore::jump_rows(*m_core, delta, mode));
 }
 
 void BridgeController::moveHome(int mode) {
-    if (rcore::move_home(*m_core, mode)) {
-        syncCurrentPhotoCache(true);
-    }
+    cursorKeyDone(rcore::move_home(*m_core, mode));
 }
 
 void BridgeController::moveRowEdge(int mode, bool end) {
-    if (rcore::move_row_edge(*m_core, mode, end)) {
-        syncCurrentPhotoCache(true);
-    }
+    cursorKeyDone(rcore::move_row_edge(*m_core, mode, end));
 }
 
 void BridgeController::moveEnd(int mode) {
-    if (rcore::move_end(*m_core, mode)) {
-        syncCurrentPhotoCache(true);
-    }
+    cursorKeyDone(rcore::move_end(*m_core, mode));
 }
 
 // Alt+Up in the main view: the parent becomes the prime folder.
@@ -3753,16 +3857,26 @@ extern "C" int cpp_run_kirigami_app(
     CoreGuard coreGuard(core);
 
     auto thumbCache = std::make_shared<ThumbLruCache>();
+    auto sharpCache = std::make_shared<ThumbLruCache>();
+    sharpCache->cap = qsizetype(128) << 20; // several screens of them
     auto fullCache = std::make_shared<LastFullImageCache>();
 
     BridgeController controller(
-        core, fullCache, [thumbCache]() { thumbCache->clear(); }, [thumbCache]() { thumbCache->trim(); },
+        core, fullCache,
+        [thumbCache, sharpCache]() {
+            thumbCache->clear();
+            sharpCache->clear();
+        },
+        [thumbCache, sharpCache]() {
+            thumbCache->trim();
+            sharpCache->trim();
+        },
         [thumbCache](const QString &path) { return thumbCache->any(path); }
     );
 
     QQmlApplicationEngine engine;
     engine.addImageProvider(QStringLiteral("thumb"), new NearestThumbProvider(thumbCache));
-    ThumbServiceImpl thumbService(thumbCache);
+    ThumbServiceImpl thumbService(thumbCache, sharpCache);
     controller.setThumbService(&thumbService);
     engine.addImageProvider(QStringLiteral("full"), new ExactFullProvider(fullCache));
     // QML reaches the controller and the navigator as the AppController and KeyNav singletons

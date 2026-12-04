@@ -331,6 +331,7 @@ public:
 
     Q_INVOKABLE void toggleFolderCollapsed(const QString &folderPath);
     Q_INVOKABLE void toggleCollapseSelectedOrCurrent();
+    Q_INVOKABLE void expandSelected();
 
     Q_INVOKABLE void undoSelection();
     Q_INVOKABLE void redoSelection();
@@ -387,6 +388,13 @@ public:
     Q_INVOKABLE void moveDown(int mode = 0);
     Q_INVOKABLE void movePageUp(int mode = 0);
     Q_INVOKABLE void movePageDown(int mode = 0);
+    // Moves the focus by so many rows of the view (the grid works out how many make a page)
+    void jumpRows(int delta, int mode);
+    // A click on an item in the view: the keyboard comes back from wherever it was
+    void takeKeyboard();
+    // Brings the prime focus to an item and leaves the selection alone
+    void focusPhoto(int index);
+    void focusFolder(const QString &folderPath);
     Q_INVOKABLE void moveHome(int mode = 0);
     Q_INVOKABLE void moveEnd(int mode = 0);
     // Home and End: the start or end of the cursor's row
@@ -467,6 +475,7 @@ signals:
     void statsChanged();
     void pixelGridChanged();
     void ensureVisibleRequested(int photoListRow, int headerListRow);
+    void pageRequested(int direction, int mode);
     void scrollToRowAtTopRequested(int listRow);
     void statusToastRequested(const QString &message);
     void pasteDestinationPromptRequested(const QStringList &candidates, bool isCut, int fileCount);
@@ -482,6 +491,11 @@ signals:
     void openSettingsRequested();
 
 private:
+    void followRename(const QList<QUrl> &from, const QList<QUrl> &to);
+    QList<QUrl> m_renamedFrom; // the last rename, for undoing it
+    QList<QUrl> m_renamedTo;
+    // After a cursor key: even one that had nowhere to go brings the camera back
+    void cursorKeyDone(bool moved);
     QStringList operationPaths() const;
     void setupActions();
     void notifyTree();

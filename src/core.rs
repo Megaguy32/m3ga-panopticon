@@ -374,6 +374,11 @@ pub struct AppCore {
 
     pub flattened_folders: HashSet<String>,
     pub aggregate: Option<Aggregate>,
+    /// What had the focus when a rename was asked for
+    pub rename_asked: Option<crate::rename::RenameHold>,
+    /// The same under the new names, until all of it is on screen again
+    pub renamed: Option<(crate::rename::RenameHold, std::time::Instant)>,
+    pub rename_shown: bool,
     /// Sections hidden because an enclosing folder is collapsed.
     pub hidden_sections: Vec<bool>,
 
@@ -483,6 +488,9 @@ impl AppCore {
             listing_epoch: 0,
             revisions: HashMap::new(),
             flattened_folders: HashSet::new(),
+            rename_asked: None,
+            renamed: None,
+            rename_shown: false,
             aggregate: None,
             hidden_sections: Vec::new(),
             root_path: String::new(),
@@ -740,6 +748,7 @@ impl AppCore {
         self.sections.clear();
         self.photos.clear();
         self.tree_top_override = None;
+        self.renamed = None;
         self.root_path = root.clone();
         self.aggregate = aggregate;
         // The filter stays: it belongs to the window, not to a folder
@@ -956,6 +965,7 @@ impl AppCore {
     /// The user acted, so whatever was still to be selected no longer applies.
     fn claim_cursor(&mut self) {
         self.initial = None;
+        self.renamed = None;
     }
 
     /// The scroll position the view should return to after Back / Forward.
@@ -1172,6 +1182,14 @@ impl AppCore {
         if folder_path == AGGREGATE_PATH {
             return false;
         }
+        // The folder whose header has the cursor, to find the place again
+        let on_folder = match self.cursor {
+            CursorTarget::Folder(i) => self.sections.get(i).map(|s| s.folder_path.clone()),
+            _ => None,
+        };
+        let on_selected = on_folder
+            .as_ref()
+            .is_some_and(|f| self.selected_folders.contains(f));
         if !self.flattened_folders.remove(folder_path) {
             self.flattened_folders.insert(folder_path.to_string());
         }
@@ -1192,11 +1210,32 @@ impl AppCore {
         for folder in gone {
             self.selected_folders.remove(&folder);
         }
-        if let Some(sec) = self
+        let flat = self
             .sections
             .iter()
-            .position(|s| s.folder_path == folder_path)
-        {
+            .position(|s| s.folder_path == folder_path);
+        // A header that is gone, swallowed by the flat view or a folder without
+        // photos of its own unflattened: the cursor goes to what was under it
+        let lost = on_folder.filter(|was| self.sections.iter().all(|s| &s.folder_path != was));
+        if let Some(was) = lost {
+            let under = self
+                .photos
+                .iter()
+                .position(|p| Path::new(&*p.folder_path).starts_with(&was));
+            if let Some(idx) = under {
+                self.cursor = CursorTarget::Photo(idx);
+                self.current_index = idx as i32;
+                self.selection_anchor = self.cursor;
+                if on_selected {
+                    self.selected_photos.insert(idx);
+                }
+                if let Some(pos) = self.photo_positions.get(idx) {
+                    self.preferred_col = pos.col;
+                }
+                return true;
+            }
+        }
+        if let Some(sec) = flat {
             if !matches!(self.cursor, CursorTarget::Photo(_)) {
                 self.cursor = CursorTarget::Folder(sec);
             }
@@ -1814,6 +1853,28 @@ impl AppCore {
         }
     }
 
+    /// Brings the cursor to a photo and leaves the selection as it is.
+    pub fn focus_photo(&mut self, idx: i32) -> bool {
+        if idx < 0 || (idx as usize) >= self.photos.len() {
+            return false;
+        }
+        self.apply_cursor_with_mode(CursorTarget::Photo(idx as usize), NavMode::Ctrl, true);
+        true
+    }
+
+    /// The same for a folder.
+    pub fn focus_folder(&mut self, folder_path: &str) -> bool {
+        let Some(sec_idx) = self
+            .sections
+            .iter()
+            .position(|s| s.folder_path == folder_path)
+        else {
+            return false;
+        };
+        self.apply_cursor_with_mode(CursorTarget::Folder(sec_idx), NavMode::Ctrl, false);
+        true
+    }
+
     // ── Selection History ────────────────────────────────────────────────────
 
     /// Adds the current selection to the history if it changed. Nothing is ever
@@ -1958,6 +2019,27 @@ impl AppCore {
             return false;
         }
         self.toggle_folder_collapsed(&target_folder)
+    }
+
+    /// `Alt+Shift+'`: opens every selected folder that is collapsed, or the one under the
+    /// cursor when none is selected. It never collapses anything.
+    pub fn expand_selected_or_current(&mut self) -> bool {
+        let mut targets: Vec<String> = if self.selected_folders.is_empty() {
+            vec![self.cursor_folder_path()]
+        } else {
+            self.selected_folders.iter().cloned().collect()
+        };
+        targets.retain(|f| self.collapsed_folders.contains(f));
+        if targets.is_empty() {
+            return false;
+        }
+        // Outermost first, so that a header is back in view before the ones inside it
+        targets.sort();
+        for folder in &targets {
+            self.set_collapsed(folder, false);
+        }
+        self.rebuild_rows();
+        true
     }
 
     /// Ctrl+A: every photo shown in the overview (collapsed folders stay out).
@@ -2605,6 +2687,121 @@ mod tests {
     }
 
     #[test]
+    fn test_flatten_keeps_the_place_and_focus_keeps_the_selection() {
+        let base = env::temp_dir().join(format!("panopticon_place_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        for dir in ["a/x", "a/y", "b"] {
+            fs::create_dir_all(base.join(dir)).unwrap();
+            for f in 0..2 {
+                fs::write(base.join(dir).join(format!("img_{f}.jpg")), b"x").unwrap();
+            }
+        }
+        let mut core = AppCore::new(["jpg".to_string()].into_iter().collect());
+        core.blocking = true;
+        let root = base.to_str().unwrap().to_string();
+        core.init_target(Some(&root));
+        let a = format!("{root}/a");
+        let y = format!("{a}/y");
+        let folder_of = |core: &AppCore| match core.cursor {
+            CursorTarget::Photo(i) => core.photos[i].folder_path.to_string(),
+            _ => String::new(),
+        };
+
+        // On the header of a folder the flat view swallows: its first photo, selected
+        assert!(core.click_folder(&y, NavMode::Normal));
+        assert!(core.toggle_flattened(&root));
+        assert_eq!(folder_of(&core), y);
+        assert_eq!(core.total_selected_count(), 1);
+
+        // Unflattening leaves the cursor on that photo
+        assert!(core.toggle_flattened(&root));
+        assert_eq!(folder_of(&core), y);
+
+        // The header of a flattened folder without photos of its own, unflattened
+        assert!(core.toggle_flattened(&a));
+        assert!(core.click_folder(&a, NavMode::Normal));
+        assert!(core.toggle_flattened(&a));
+        assert_eq!(folder_of(&core), format!("{a}/x"));
+
+        // Focusing a selected item moves the cursor only
+        assert!(core.click_photo(0, NavMode::Normal));
+        assert!(core.click_photo(2, NavMode::Shift));
+        let selected = core.total_selected_count();
+        assert!(core.focus_photo(1));
+        assert!(core.cursor == CursorTarget::Photo(1));
+        assert_eq!(core.total_selected_count(), selected);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_rename_keeps_the_focus_and_a_vanished_item_passes_it_on() {
+        let base = env::temp_dir().join(format!("panopticon_rename_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("sub")).unwrap();
+        for f in ["a.jpg", "b.jpg", "c.jpg", "d.jpg", "sub/e.jpg"] {
+            fs::write(base.join(f), b"x").unwrap();
+        }
+        let mut core = AppCore::new(["jpg".to_string()].into_iter().collect());
+        core.blocking = true;
+        let root = base.to_str().unwrap().to_string();
+        core.init_target(Some(&root));
+        let at = |name: &str| format!("{root}/{name}");
+        let focused = |core: &AppCore| match core.cursor {
+            CursorTarget::Photo(i) => core.photos[i].file_path.to_string(),
+            CursorTarget::Folder(s) => core.sections[s].folder_path.clone(),
+            CursorTarget::None => String::new(),
+        };
+        let select = |core: &mut AppCore, name: &str, mode| {
+            let i = core.photo_index(&at(name)).unwrap();
+            assert!(core.click_photo(i as i32, mode));
+        };
+
+        // Gone from disk: the next one takes the focus, the previous at the end
+        select(&mut core, "b.jpg", NavMode::Normal);
+        fs::remove_file(base.join("b.jpg")).unwrap();
+        core.directory_changed(&root, false);
+        assert_eq!(focused(&core), at("c.jpg"));
+
+        // Renamed to the far end of the order, reported before the folder is listed again
+        select(&mut core, "a.jpg", NavMode::Normal);
+        core.rename_asked(false);
+        fs::rename(base.join("a.jpg"), base.join("z.jpg")).unwrap();
+        core.rename_done(&[at("a.jpg")], &[at("z.jpg")]);
+        assert_eq!(focused(&core), at("z.jpg"));
+        assert_eq!(core.total_selected_count(), 1);
+        assert!(core.take_rename_shown());
+
+        // Listed before it is reported: two selected, the focus on the second
+        select(&mut core, "c.jpg", NavMode::Normal);
+        select(&mut core, "d.jpg", NavMode::Shift);
+        core.rename_asked(false);
+        fs::rename(base.join("c.jpg"), base.join("x.jpg")).unwrap();
+        fs::rename(base.join("d.jpg"), base.join("y.jpg")).unwrap();
+        core.directory_changed(&root, false);
+        core.rename_done(&[at("c.jpg"), at("d.jpg")], &[at("x.jpg"), at("y.jpg")]);
+        assert_eq!(focused(&core), at("y.jpg"));
+        assert_eq!(core.total_selected_count(), 2);
+
+        // A folder: its header keeps the focus, and stays collapsed
+        assert!(core.click_folder(&at("sub"), NavMode::Normal));
+        core.toggle_folder_collapsed(&at("sub"));
+        core.rename_asked(false);
+        fs::rename(base.join("sub"), base.join("other")).unwrap();
+        core.rename_done(&[at("sub")], &[at("other")]);
+        assert_eq!(focused(&core), at("other"));
+        assert!(core.collapsed_folders.contains(&at("other")));
+
+        // The folder the focused photo is in, renamed from the folder panel
+        core.toggle_folder_collapsed(&at("other"));
+        select(&mut core, "other/e.jpg", NavMode::Normal);
+        core.rename_asked(true);
+        fs::rename(base.join("other"), base.join("third")).unwrap();
+        core.rename_done(&[at("other")], &[at("third")]);
+        assert_eq!(focused(&core), at("third/e.jpg"));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn test_select_all_band_and_parent_folder() {
         let base = env::temp_dir().join(format!("panopticon_band_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
@@ -3095,6 +3292,52 @@ mod tests {
         assert_eq!(core.tree_activate_row(row), Activation::Entered);
         assert_eq!(core.root_path, parent);
 
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_expand_selected_only_ever_expands() {
+        let base = env::temp_dir().join(format!("panopticon_expand_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        for dir in ["a/inner", "b", "c"] {
+            fs::create_dir_all(base.join(dir)).unwrap();
+            fs::write(base.join(dir).join("x.png"), b"x").unwrap();
+        }
+        let mut core = AppCore::new(HashSet::new());
+        core.init_target(Some(base.to_str().unwrap()));
+        for _ in 0..500 {
+            core.take_results();
+            if !core.is_loading() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let root = core.root_path.clone();
+        let [a, inner, b, c] = ["a", "a/inner", "b", "c"].map(|d| format!("{root}/{d}"));
+        for folder in [&inner, &a, &b, &c] {
+            core.toggle_folder_collapsed(folder);
+        }
+        // Two collapsed and one open folder selected: both open, nothing closes
+        core.click_folder(&a, NavMode::Normal);
+        core.toggle_folder_collapsed(&c);
+        core.click_folder(&b, NavMode::Ctrl);
+        core.click_folder(&c, NavMode::Ctrl);
+        assert!(core.expand_selected_or_current());
+        assert!(!core.collapsed_folders.contains(&a));
+        assert!(!core.collapsed_folders.contains(&b));
+        assert!(!core.collapsed_folders.contains(&c));
+        assert!(
+            core.collapsed_folders.contains(&inner),
+            "one that was not selected stays as it was"
+        );
+        assert!(!core.expand_selected_or_current(), "nothing left to open");
+        assert!(core.collapsed_folders.contains(&inner));
+        // With nothing selected it is the folder under the cursor
+        core.click_folder(&inner, NavMode::Normal);
+        core.unselect();
+        assert!(core.selected_folders.is_empty());
+        assert!(core.expand_selected_or_current());
+        assert!(core.collapsed_folders.is_empty());
         let _ = fs::remove_dir_all(&base);
     }
 }

@@ -38,6 +38,7 @@ constexpr qreal kMaxFactor = 900.0 / 180.0;
 // never has to create or fill one in the frame it becomes visible
 constexpr qreal kMargin = 300;
 constexpr int kThumbsPerFrame = 16;
+constexpr int kStillMs = 150; // not moved for this long: the view is being looked at
 
 template <typename T, size_t N>
 T nearestOf(const T (&ladder)[N], qreal value) {
@@ -70,6 +71,9 @@ PhotoGrid::PhotoGrid(QQuickItem *parent) : QQuickItem(parent) {
     setFiltersChildMouseEvents(true);
     m_content = new QQuickItem(this);
     m_clock.start();
+    m_still.setSingleShot(true);
+    m_still.setTimerType(Qt::PreciseTimer); // a coarse one fires early, before the view counts as still
+    connect(&m_still, &QTimer::timeout, this, [this] { update(); });
     m_wheelSettle.setSingleShot(true);
     m_wheelSettle.setInterval(160);
     connect(&m_wheelSettle, &QTimer::timeout, this, &PhotoGrid::finishZoom);
@@ -126,6 +130,7 @@ void PhotoGrid::setController(QObject *object) {
     });
     connect(ctrl, &BridgeController::minimapChanged, this, &PhotoGrid::selectionStateChanged);
     connect(ctrl, &BridgeController::ensureVisibleRequested, this, [this] { showCursor(); });
+    connect(ctrl, &BridgeController::pageRequested, this, &PhotoGrid::page);
     connect(ctrl, &BridgeController::scrollToRowAtTopRequested, this, [this](int row) {
         if (m_stale && !resizing()) {
             reload();
@@ -551,6 +556,9 @@ void PhotoGrid::updatePolish() {
     }
     stream();
     prefetch();
+    if (m_motion.isValid() && m_motion.elapsed() < kStillMs) {
+        m_still.start(int(kStillMs - m_motion.elapsed()) + 5);
+    }
     update(); // the cards are drawn from what the grid knows now
 }
 
@@ -630,6 +638,8 @@ QSGNode *PhotoGrid::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
     const int cursor = m_ctrl->cursorPhotoIndex();
     auto ramp = [](qreal t) { return std::clamp(t, 0.0, 1.0); };
 
+    // Standing still, so being looked at: the cards in and near the view are shown sharp
+    const bool still = !resizing() && (!m_motion.isValid() || m_motion.elapsed() >= kStillMs) && !memory::tight();
     QVector<CardDraw> cards;
     bool arriving = false; // a section on show is still fading in: its next frame is due
     for (int s = std::max(0, sectionAt(top)); s < m_sections.size(); ++s) {
@@ -671,6 +681,7 @@ QSGNode *PhotoGrid::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
                 card.current = p.index == cursor;
                 card.hovered = p.index == m_hoverIndex;
                 card.badge = (card.selected || card.hovered) && m_m.cell >= 70;
+                card.sharp = still;
             }
             cards.append(card);
         }
@@ -678,7 +689,7 @@ QSGNode *PhotoGrid::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
 
     // Cards a screen either side of the view are made ready (picture, name) while the view is
     // still, so that scrolling finds them complete and the whole next screen appears at once
-    if (m_motion.isValid() && m_motion.elapsed() > 200 && !memory::tight()) {
+    if (m_motion.isValid() && m_motion.elapsed() >= kStillMs && !memory::tight()) {
         const qreal wideTop = m_position - 1.5 * height();
         const qreal wideBottom = m_position + 2.5 * height();
         QVector<std::pair<qreal, CardDraw>> warm;
@@ -700,6 +711,7 @@ QSGNode *PhotoGrid::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
                 }
                 CardDraw card;
                 card.warm = true;
+                card.sharp = still && y + m_m.cardHeight >= m_position - height() / 2 && y <= m_position + 1.5 * height();
                 card.detail = 1;
                 card.rect = QRectF(std::round((i % columns) * step), y, m_m.cardSize, m_m.cardHeight);
                 card.name = sec.photos[i].name;
@@ -730,6 +742,12 @@ QSGNode *PhotoGrid::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
     style.font = QFontDatabase::systemFont(QFontDatabase::SmallestReadableFont);
     style.font.setPointSizeF(style.font.pointSizeF() * restTextZoom());
     style.thumbDim = m_thumbSize;
+    style.pixelRatio = window()->effectiveDevicePixelRatio();
+    style.origin = mapToScene(QPointF(0, 0));
+    if (!resizing()) {
+        const qreal area = m_m.cardSize - 2 * style.padding * style.scale - 4;
+        style.sharpDim = area >= 16 ? int(std::lround(area * style.pixelRatio)) : 0;
+    }
     style.badgesFit = m_m.cell >= 70;
     style.releaseFar = m_releaseFar;
     m_releaseFar = false;
@@ -907,6 +925,19 @@ void PhotoGrid::layout() {
     apply(wanted);
     if (m_following) {
         m_target = std::clamp(m_target + (m_position - before), 0.0, maximum());
+    }
+    // A folder flattened, files arriving above, the columns changing: the focus
+    // has moved in the content, and the camera goes with it
+    if (m_follow && m_carryViewY < 0 && !m_banding && m_gestureAnchorY < 0) {
+        const QRectF cursor = cursorRect();
+        if (!cursor.isNull()) {
+            const qreal target = std::clamp(cameraFor(cursor), 0.0, maximum());
+            if (m_following) {
+                m_target = target;
+            } else {
+                apply(target);
+            }
+        }
     }
 
     place();
@@ -1198,6 +1229,11 @@ QRectF PhotoGrid::cursorRect() const {
     return QRectF(0, section.headerY + section.headerHeight - card, width(), card);
 }
 
+bool PhotoGrid::itemUnder(qreal x, qreal y) const {
+    const QPointF point = mapFromScene(QPointF(x, y));
+    return isVisible() && contains(point) && (photoAt(point) >= 0 || headerAt(point) >= 0);
+}
+
 QRectF PhotoGrid::sectionRect(const QString &folderPath) const {
     const auto s = m_sectionOf.constFind(folderPath);
     if (s == m_sectionOf.cend() || m_laidWidth < 0) {
@@ -1311,11 +1347,13 @@ void PhotoGrid::apply(qreal y) {
 }
 
 void PhotoGrid::jumpTo(qreal y) {
+    m_follow = false;
     m_following = false;
     apply(y);
 }
 
 void PhotoGrid::smoothTo(qreal y) {
+    m_follow = false;
     m_momentum.stop();
     m_target = std::clamp(y, 0.0, maximum());
     if (!m_animate) {
@@ -1336,17 +1374,21 @@ void PhotoGrid::smoothBy(qreal delta) {
 }
 
 void PhotoGrid::stopMotion() {
+    m_follow = false;
     m_following = false;
     m_momentum.stop();
 }
 
 void PhotoGrid::holdCamera() {
+    stopMotion();
     m_cameraHeld = true;
     QTimer::singleShot(0, this, [this] { m_cameraHeld = false; });
 }
 
-// The view follows the cursor, keeping some room around it
+// The camera follows the cursor as a game's follows its player: the focused item
+// stays in the middle of the view
 void PhotoGrid::showCursor() {
+    m_follow = false; // the layout below must not jump ahead of the glide
     if (m_stale && !resizing()) {
         reload();
     }
@@ -1359,6 +1401,7 @@ void PhotoGrid::showCursor() {
     }
     const QRectF rect = cursorRect();
     if (rect.isNull()) {
+        m_follow = true; // not laid out yet: go there when it is
         return;
     }
     if (m_carryViewY >= 0) {
@@ -1369,22 +1412,75 @@ void PhotoGrid::showCursor() {
         jumpTo(rect.top() - viewY);
         return;
     }
-    const qreal view = height();
-    const qreal room = std::max<qreal>(0, std::min(view * 0.18, (view - rect.height()) / 2));
-    const qreal base = m_following ? m_target : m_position;
-    qreal top = rect.top();
-    // A photo in a folder's first row brings the folder's header along
-    if (m_ctrl->cursorPhotoIndex() >= 0) {
-        const auto [sec, i] = locate(m_ctrl->cursorPhotoIndex());
-        if (sec >= 0 && i < m_m.columns) {
-            top = m_sections[sec].headerY;
+    // Every move, not only one that nears an edge
+    smoothTo(cameraFor(rect));
+    m_follow = true;
+}
+
+// At either end of the library the content runs out first (the callers clamp); an
+// item taller than the view shows its top
+qreal PhotoGrid::cameraFor(const QRectF &cursor) const {
+    return cursor.height() >= height() ? cursor.top() : cursor.center().y() - height() / 2;
+}
+
+// A page is a viewful of the layout, not a number of rows: rows differ in height
+// (headers, photos at any size) and a flattened folder has no headers inside
+void PhotoGrid::page(int direction, int mode) {
+    if (!m_ctrl) {
+        return;
+    }
+    m_follow = false;
+    if (m_stale && !resizing()) {
+        reload();
+    }
+    if (m_needLayout) {
+        layout();
+    }
+    const QRectF cursor = cursorRect();
+    if (cursor.isNull()) {
+        m_ctrl->jumpRows(direction, mode);
+        return;
+    }
+    // The rows as the core counts them: a header for each folder, then its photos
+    struct Row {
+        qreal y;
+        bool photos;
+    };
+    QVector<Row> rows;
+    int current = -1;
+    const int columns = std::max(1, m_m.columns);
+    const int photo = m_ctrl->cursorPhotoIndex();
+    const QString folder = photo < 0 ? m_ctrl->cursorFolderPath() : QString();
+    for (const Section &s : std::as_const(m_sections)) {
+        if (photo < 0 && s.folderPath == folder) {
+            current = rows.size();
+        }
+        rows.append({s.headerY, false});
+        for (int r = 0; r * columns < s.count; ++r) {
+            const int first = s.first + r * columns;
+            if (photo >= first && photo < std::min(first + columns, s.first + s.count)) {
+                current = rows.size();
+            }
+            rows.append({s.photosY + r * m_m.rowHeight, true});
         }
     }
-    if (top - room < base) {
-        smoothTo(top - room);
-    } else if (rect.bottom() + room > base + view) {
-        smoothTo(rect.bottom() + room - view);
+    if (current < 0) {
+        m_ctrl->jumpRows(direction, mode);
+        return;
     }
+    // The row of photos nearest to a viewful further on, at least the next one;
+    // past the last of them, the end of the view
+    const qreal wanted = rows[current].y + direction * height();
+    int target = -1;
+    for (int r = current + direction; r >= 0 && r < rows.size(); r += direction) {
+        if (rows[r].photos && (target < 0 || std::abs(rows[r].y - wanted) < std::abs(rows[target].y - wanted))) {
+            target = r;
+        }
+    }
+    if (target < 0) {
+        target = direction > 0 ? rows.size() - 1 : 0;
+    }
+    m_ctrl->jumpRows(target - current, mode);
 }
 
 void PhotoGrid::requestFrames() {
@@ -1458,6 +1554,7 @@ void PhotoGrid::onFrame() {
 
 void PhotoGrid::wheelEvent(QWheelEvent *event) {
     event->accept();
+    m_follow = false;
     m_carryViewY = -1; // the user is steering now
     if (event->modifiers() & Qt::ControlModifier) {
         zoomWheel(event);
@@ -1626,8 +1723,7 @@ void PhotoGrid::mousePressEvent(QMouseEvent *event) {
         return;
     }
     event->accept();
-    m_ctrl->setTreeFocused(false);
-    emit m_ctrl->focusMainRequested(); // a click in the view takes the keyboard from any text field or button
+    m_ctrl->takeKeyboard(); // a click in the view takes the keyboard from wherever it was
     m_pressIndex = photoAt(event->position());
     m_pressBadge = onBadge(event->position(), m_pressIndex);
     if (event->button() == Qt::RightButton) {
@@ -1714,11 +1810,12 @@ void PhotoGrid::photoClicked(int index, int button, int modifiers) {
     if (!m_ctrl) {
         return;
     }
-    m_ctrl->setTreeFocused(false);
-    emit m_ctrl->focusMainRequested();
+    m_ctrl->takeKeyboard();
     holdCamera(); // never move what is being clicked
     if (button == Qt::RightButton) {
-        if (!m_ctrl->isPhotoSelected(index)) {
+        if (m_ctrl->isPhotoSelected(index)) {
+            m_ctrl->focusPhoto(index); // the selection stays, the prime focus comes
+        } else {
             m_ctrl->clickPhoto(index, 0);
         }
         emit photoMenuRequested(index, photoPath(index), 0, 0, true);
@@ -1739,11 +1836,12 @@ void PhotoGrid::folderClicked(const QString &path, int button, int modifiers) {
     if (!m_ctrl) {
         return;
     }
-    m_ctrl->setTreeFocused(false);
-    emit m_ctrl->focusMainRequested();
+    m_ctrl->takeKeyboard();
     holdCamera();
     if (button == Qt::RightButton) {
-        if (!m_ctrl->isFolderSelected(path)) {
+        if (m_ctrl->isFolderSelected(path)) {
+            m_ctrl->focusFolder(path);
+        } else {
             m_ctrl->clickFolder(path, 0);
         }
         const auto s = m_sectionOf.constFind(path);
@@ -1766,6 +1864,9 @@ void PhotoGrid::folderActivated(const QString &path) {
 }
 
 void PhotoGrid::toggleCollapsed(const QString &path) {
+    if (m_ctrl) {
+        m_ctrl->takeKeyboard();
+    }
     QTimer::singleShot(0, this, [this, path] {
         if (m_ctrl) {
             m_ctrl->toggleFolderCollapsed(path);
@@ -1783,6 +1884,9 @@ QString PhotoGrid::firstChipPath() const {
 }
 
 void PhotoGrid::openFolder(const QString &path) {
+    if (m_ctrl) {
+        m_ctrl->takeKeyboard();
+    }
     QTimer::singleShot(0, this, [this, path] {
         if (m_ctrl) {
             m_ctrl->openDirectory(path);
@@ -1792,16 +1896,16 @@ void PhotoGrid::openFolder(const QString &path) {
 
 void PhotoGrid::togglePhotoSelected(int index) {
     if (m_ctrl) {
+        m_ctrl->takeKeyboard();
         holdCamera(); // never move what is being clicked
-        m_ctrl->setTreeFocused(false);
         m_ctrl->togglePhotoSelection(index);
     }
 }
 
 void PhotoGrid::toggleFolderSelected(const QString &path) {
     if (m_ctrl) {
+        m_ctrl->takeKeyboard();
         holdCamera();
-        m_ctrl->setTreeFocused(false);
         m_ctrl->toggleFolderSelection(path);
     }
 }
@@ -2069,8 +2173,7 @@ void PhotoMinimap::mousePressEvent(QMouseEvent *event) {
     }
     event->accept();
     if (m_grid->bridge()) {
-        m_grid->bridge()->setTreeFocused(false);
-        emit m_grid->bridge()->focusMainRequested();
+        m_grid->bridge()->takeKeyboard();
     }
     const qreal y = event->position().y();
     m_pressY = y;

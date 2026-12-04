@@ -1,13 +1,13 @@
 //! Builds the overview's sections from directory listings, and keeps selection,
 //! cursor and history attached to the same files while listings arrive.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::builder::{Builder, Built, Options};
-use crate::core::{AppCore, CursorTarget};
+use crate::core::{AppCore, CursorTarget, FolderSection, PhotoEntry};
 
 pub const AGGREGATE_PATH: &str = "aggregate:";
 
@@ -325,6 +325,7 @@ impl AppCore {
         let cursor = self.place_of(self.cursor);
         let anchor = self.place_of(self.selection_anchor);
         let current = self.current_photo().map(|p| p.file_path.clone());
+        let old_cursor = self.cursor;
 
         self.applied_epoch = built.listing_epoch;
         let old_sections = std::mem::replace(&mut self.sections, built.sections);
@@ -367,19 +368,68 @@ impl AppCore {
         }
         self.shift_base = None;
         self.current_index = current
-            .and_then(|p| index_of.get(&p).copied())
+            .as_ref()
+            .and_then(|p| index_of.get(p).copied())
             .map_or(-1, |i| i as i32);
+
+        // The item with the focus is gone: its neighbour takes over, not the top
+        let kept = cursor.and_then(|p| self.target_of(&p));
+        self.cursor = kept
+            .unwrap_or_else(|| self.neighbour(old_cursor, &old_sections, &old_photos, &index_of));
+        if let CursorTarget::Photo(i) = self.cursor {
+            if current.is_some() && self.current_index < 0 {
+                self.current_index = i as i32;
+            }
+        }
         self.intake
             .discard((old_sections, old_photos, index_of), self.blocking);
 
-        self.cursor = cursor
-            .and_then(|p| self.target_of(&p))
-            .unwrap_or(CursorTarget::Folder(0));
         self.selection_anchor = anchor
             .and_then(|p| self.target_of(&p))
             .unwrap_or(self.cursor);
 
         self.apply_initial_selection();
+        self.restore_renamed();
+    }
+
+    /// What is nearest to a cursor whose item the new model no longer has: the
+    /// next one that stayed, else the one before.
+    fn neighbour(
+        &self,
+        was: CursorTarget,
+        old_sections: &[FolderSection],
+        old_photos: &[PhotoEntry],
+        index_of: &HashMap<Arc<str>, usize>,
+    ) -> CursorTarget {
+        let found = match was {
+            CursorTarget::Photo(i) => {
+                let stayed = |p: &PhotoEntry| {
+                    let &new = index_of.get(&p.file_path)?;
+                    self.photo_positions.get(new).filter(|pos| pos.visible)?;
+                    Some(CursorTarget::Photo(new))
+                };
+                let (before, after) = old_photos.split_at(i.min(old_photos.len()));
+                after
+                    .iter()
+                    .find_map(stayed)
+                    .or_else(|| before.iter().rev().find_map(stayed))
+            }
+            CursorTarget::Folder(s) => {
+                let stayed = |old: &FolderSection| {
+                    self.sections
+                        .iter()
+                        .position(|new| new.folder_path == old.folder_path)
+                        .map(CursorTarget::Folder)
+                };
+                let (before, after) = old_sections.split_at(s.min(old_sections.len()));
+                after
+                    .iter()
+                    .find_map(stayed)
+                    .or_else(|| before.iter().rev().find_map(stayed))
+            }
+            CursorTarget::None => None,
+        };
+        found.unwrap_or(CursorTarget::Folder(0))
     }
 
     /// Selects the first (or requested) photo of a freshly opened folder as soon

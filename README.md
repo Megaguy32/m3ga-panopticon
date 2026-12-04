@@ -179,6 +179,7 @@ m3ga-panopticon --zoom 800 sprite.png
 | `Alt+Up` | move the prime folder up |
 | `Enter` | open the photo or folder |
 | `Alt+'` | fold or unfold folders |
+| `Alt+Shift+'` | unfold the selected folders (never folds) |
 | `Ctrl+Space`, `Shift+Arrows` | select |
 | `Alt+M` | application menu |
 | `Ctrl+Alt+,` | edit every shortcut |

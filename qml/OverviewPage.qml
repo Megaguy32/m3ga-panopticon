@@ -35,6 +35,7 @@ Item {
     function finishImageZoom() { grid.finishImageZoom() }
     function nearestZoom(value) { return grid.nearestZoom(value) }
     function openContextMenu() { grid.openContextMenu() }
+    function itemUnder(point) { return grid.itemUnder(point.x, point.y) }
     function dropTargetAt(x, y) {
         const p = grid.mapFromItem(overviewRoot, x, y)
         return grid.dropTargetAt(p.x, p.y)
@@ -516,6 +517,7 @@ Item {
                 Qt.callLater(function() { AppController.toggleFolderCollapsed(p) })
             }
         }
+        ActionItem { command: "expand_selected" }
         QQC2.MenuItem {
             text: (AppController.selectionRevision >= 0 && AppController.isFolderSelected(folderMenu.targetFolderPath))
                   ? "Remove Folder from Selection"
