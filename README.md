@@ -16,6 +16,11 @@
   <img alt="platform" src="https://img.shields.io/badge/platform-KDE%20Plasma%20%C2%B7%20Linux-1d99f3">
 </p>
 
+<p align="center">
+  <a href="https://youtu.be/63sfIqw0QVY"><img src="docs/video-thumbnail.png" width="100%" alt="Watch the M3ga Panopticon demo video on YouTube"></a><br>
+  <a href="https://youtu.be/63sfIqw0QVY"><b>▶ Watch the demo on YouTube</b></a>
+</p>
+
 ![Panopticon: City, Family, Holiday/Coast and Holiday/Mountains all in one view, with the folders panel and the minimap](docs/screenshot-panopticon.png)
 
 ## The Panopticon
