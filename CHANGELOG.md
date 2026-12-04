@@ -5,6 +5,10 @@ versions follow [Semantic Versioning](https://semver.org/) (0.x: anything may ch
 
 ## [Unreleased]
 
+### Added
+- The About window shows the icon assembling itself, from the ground up, each time it opens (a still icon where
+  animations are switched off).
+
 ## [0.0.2] - 2026-12-04
 
 ### Added

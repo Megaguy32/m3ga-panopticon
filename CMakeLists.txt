@@ -11,7 +11,7 @@ include(KDEInstallDirs)
 include(KDECMakeSettings)
 include(ECMQmlModule)
 
-set(QT_COMPONENTS Core Gui Widgets Qml Quick QuickControls2 QmlImportScanner GuiPrivate QuickPrivate)
+set(QT_COMPONENTS Core Gui Widgets Qml Quick QuickControls2 Svg QmlImportScanner GuiPrivate QuickPrivate)
 find_package(Qt6 6.8 REQUIRED COMPONENTS ${QT_COMPONENTS})
 find_package(KF6 6.0 REQUIRED COMPONENTS
     Config CoreAddons IconThemes XmlGui KIO Completion WidgetsAddons JobWidgets)
@@ -35,7 +35,7 @@ cxx_qt_import_crate(
 add_executable(m3ga-panopticon
     cpp/main.cpp
     cpp/profile.cpp cpp/profile.h
-    cpp/cardlayer.cpp cpp/cardlayer.h cpp/thumbservice.h
+    cpp/cardlayer.cpp cpp/cardlayer.h cpp/thumbservice.h cpp/logoparts.h
     cpp/folderwatcher.cpp cpp/folderwatcher.h
     cpp/bridge.cpp cpp/bridge.h
     cpp/navigation.cpp cpp/navigation.h
@@ -62,6 +62,7 @@ ecm_target_qml_sources(m3ga-panopticon SOURCES
     qml/PhotoViewerPage.qml
     qml/ShortcutsWindow.qml
     qml/AboutWindow.qml
+    qml/AssemblingLogo.qml
     qml/ActionItem.qml
     qml/LocationField.qml
     qml/PaneResizer.qml
@@ -70,7 +71,7 @@ ecm_target_qml_sources(m3ga-panopticon SOURCES
 
 target_link_libraries(m3ga-panopticon PRIVATE
     panopticon_core
-    Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::QuickControls2
+    Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Svg
     Qt6::GuiPrivate Qt6::QuickPrivate
     KF6::ConfigCore KF6::ConfigGui KF6::CoreAddons KF6::IconThemes KF6::XmlGui
     KF6::KIOCore KF6::KIOGui KF6::KIOWidgets KF6::KIOFileWidgets

@@ -32,21 +32,12 @@ Window {
             GradientStop { position: 1.0; color: "transparent" }
         }
 
-        Image {
-            id: logo
+        // The icon assembles each time the window opens
+        AssemblingLogo {
             anchors.centerIn: parent
             width: Kirigami.Units.gridUnit * 10
             height: width
-            source: "qrc:/icons/io.github.megaguy32.panopticon.svg"
-            sourceSize: Qt.size(width * Screen.devicePixelRatio, height * Screen.devicePixelRatio)
-            smooth: true
-            mipmap: true
-
-            // A gentle rise when the window opens
-            opacity: 0
-            scale: 0.92
-            NumberAnimation on opacity { running: aboutWindow.visible; from: 0; to: 1; duration: Kirigami.Units.longDuration * 2; easing.type: Easing.OutCubic }
-            NumberAnimation on scale { running: aboutWindow.visible; from: 0.92; to: 1; duration: Kirigami.Units.longDuration * 2; easing.type: Easing.OutCubic }
+            active: aboutWindow.visible
         }
     }
 

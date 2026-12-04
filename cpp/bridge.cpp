@@ -1,4 +1,5 @@
 #include "bridge.h"
+#include "logoparts.h"
 #include "bc7.h"
 #include "thumbservice.h"
 #include "memorypressure.h"
@@ -3548,6 +3549,11 @@ int run_automated_self_test(QQuickWindow *win, BridgeController *ctrl) {
         return 1;
     };
 
+    // The About window's animation names the icon's parts by number: the icon must still have as many
+    if (LogoPartsProvider().requestImage(QStringLiteral("55/0"), nullptr, QSize(64, 64)).isNull()) {
+        return fail("The icon no longer has the 55 parts the About animation (qml/AssemblingLogo.qml) is written for");
+    }
+
     win->resize(1020, 700);
     QCoreApplication::processEvents();
 
@@ -3879,6 +3885,7 @@ extern "C" int cpp_run_kirigami_app(
     ThumbServiceImpl thumbService(thumbCache, sharpCache);
     controller.setThumbService(&thumbService);
     engine.addImageProvider(QStringLiteral("full"), new ExactFullProvider(fullCache));
+    engine.addImageProvider(QStringLiteral("logo"), new LogoPartsProvider);
     // QML reaches the controller and the navigator as the AppController and KeyNav singletons
     KeyboardNavigator navigator(&controller);
     controller.setNavigator(&navigator);
