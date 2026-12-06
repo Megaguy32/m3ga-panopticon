@@ -819,7 +819,7 @@ Kirigami.ApplicationWindow {
                     QQC2.ToolTip.visible: hovered && !filterHelpMenu.visible
                     QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
                     QQC2.ToolTip.text: AppController.searchMode === 0
-                        ? "Regular expression, matched anywhere in a photo's path below this folder, ignoring case.\nExample: holiday/.*_0[1-3]  ·  \\.png$  ·  (coast|woods)\nClick for the documentation."
+                        ? "Regular expression (PCRE2), matched anywhere in a photo's path below this folder, ignoring case.\nExample: holiday/.*_0[1-3]  ·  \\.png$  ·  (coast|woods)\nNot followed by: coast_(*nla:01)  ·  not preceded by: (*nlb:coast_)01\nClick for the documentation."
                         : AppController.searchMode === 1
                         ? "Glob pattern: * any run of characters, ? one character, [abc] a set, [!abc] not in the set.\nWith a wildcard it must match the whole file name or path.\nClick for the documentation."
                         : "Fixed text, found anywhere in a photo's path below this folder, ignoring case.\nClick for the documentation."
@@ -831,9 +831,9 @@ Kirigami.ApplicationWindow {
                             onTriggered: Qt.openUrlExternally("https://docs.kde.org/trunk_kf6/en/kate/katepart/regular-expressions.html")
                         }
                         QQC2.MenuItem {
-                            text: "Regular expression syntax used here (Rust regex)"
+                            text: "Regular expression syntax used here (PCRE2)"
                             icon.name: "help-contents"
-                            onTriggered: Qt.openUrlExternally("https://docs.rs/regex/latest/regex/#syntax")
+                            onTriggered: Qt.openUrlExternally("https://www.pcre.org/current/doc/html/pcre2syntax.html")
                         }
                         QQC2.MenuItem {
                             text: "Glob patterns (wildcards)"

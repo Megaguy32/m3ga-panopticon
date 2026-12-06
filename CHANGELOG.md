@@ -5,6 +5,13 @@ versions follow [Semantic Versioning](https://semver.org/) (0.x: anything may ch
 
 ## [Unreleased]
 
+## [0.0.4] - 2026-12-06
+
+### Changed
+- The filter's regular expressions are now PCRE2: look-ahead and look-behind (`(?!…)`, `(?<!…)`, also spelled
+  `(*nla:…)`, `(*nlb:…)`) and back-references work. An invalid pattern says what is wrong and at which character.
+  PCRE2 is linked from the system.
+
 ## [0.0.3] - 2026-12-04
 
 ### Added

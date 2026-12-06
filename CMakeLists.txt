@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(m3ga-panopticon VERSION 0.0.3 LANGUAGES CXX)
+project(m3ga-panopticon VERSION 0.0.4 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -31,6 +31,11 @@ cxx_qt_import_crate(
     CRATES panopticon_core
     LOCKED
     QT_MODULES Qt::Core Qt::Gui Qt::Qml)
+# The filter's regular expressions are PCRE2's. Cargo does not pass a static library's system
+# libraries on to this link, so it is named here.
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(PCRE2 REQUIRED IMPORTED_TARGET libpcre2-8)
+target_link_libraries(panopticon_core INTERFACE PkgConfig::PCRE2)
 
 add_executable(m3ga-panopticon
     cpp/main.cpp

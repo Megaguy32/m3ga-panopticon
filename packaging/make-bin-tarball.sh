@@ -16,5 +16,6 @@ cmake -S . -B "$work/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_
 cmake --build "$work/build"
 DESTDIR="$work/root" cmake --install "$work/build"
 cp LICENSE "$work/root/LICENSE"
-tar --zstd -C "$work/root" -cf "$out/m3ga-panopticon-$version-x86_64.tar.zst" usr LICENSE
+# nor does the archive record who built it
+tar --zstd --owner=0 --group=0 --numeric-owner -C "$work/root" -cf "$out/m3ga-panopticon-$version-x86_64.tar.zst" usr LICENSE
 sha256sum "$out/m3ga-panopticon-$version-x86_64.tar.zst"

@@ -36,6 +36,11 @@ Type `/` and every folder narrows at once. The filter reads a **regular expressi
 **fixed text** against each photo's path; the (i) button explains the syntax and links the documentation. It stays as
 you change folder, and the subfolder chips follow it.
 
+Regular expressions are [PCRE2](https://www.pcre.org/current/doc/html/pcre2syntax.html), so look-around and
+back-references work: `coast_(*nla:01)` is `coast_` not followed by `01`, `(*nlb:coast_)01` is `01` not preceded by
+`coast_`, and `^(*nla:.*private).*$` hides every path that mentions `private`. The short forms `(?!…)` and `(?<!…)`
+mean the same.
+
 ![Typing a filter narrows every folder at once](docs/demo-filter.webp)
 
 ### Select across folders, and get it back
